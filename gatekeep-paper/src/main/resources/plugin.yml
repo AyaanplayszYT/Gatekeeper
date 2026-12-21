@@ -1,0 +1,39 @@
+name: Gatekeep
+version: '${version}'
+main: com.gatekeep.paper.GatekeepPlugin
+api-version: '26.3'
+folia-supported: true
+description: Lightweight, high-performance VPN, proxy, Tor, and datacenter detection plugin.
+authors:
+  - Gatekeep Contributors
+website: https://github.com/gatekeep/gatekeep
+
+permissions:
+  gatekeep.admin:
+    description: Grants access to all Gatekeep administrative commands and alerts.
+    default: op
+    children:
+      gatekeep.command.check: true
+      gatekeep.command.reload: true
+      gatekeep.command.stats: true
+      gatekeep.command.whitelist: true
+      gatekeep.command.info: true
+      gatekeep.notify: true
+  gatekeep.notify:
+    description: Receive live alerts when Gatekeep blocks a connection.
+    default: op
+  gatekeep.command.check:
+    description: Allows checking a player's or IP's network classification.
+    default: op
+  gatekeep.command.reload:
+    description: Allows reloading Gatekeep configuration.
+    default: op
+  gatekeep.command.stats:
+    description: Allows viewing Gatekeep detection statistics.
+    default: op
+  gatekeep.command.whitelist:
+    description: Allows managing Gatekeep trusted whitelist entries.
+    default: op
+  gatekeep.command.info:
+    description: Allows viewing Gatekeep plugin status and configuration summary.
+    default: op

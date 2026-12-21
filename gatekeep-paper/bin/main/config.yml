@@ -1,0 +1,143 @@
+# ==============================================================================
+# Gatekeep Configuration
+# Lightweight VPN, Proxy, Tor, and Datacenter Protection for Minecraft 26.3 - 26.4.1
+# ==============================================================================
+
+# Master switch for connection filtering (commands remain active when false).
+enabled: true
+
+# Print the Gatekeeper ASCII banner and bootloader summary on startup.
+startup-banner: true
+
+detection:
+  # Block commercial VPN connections.
+  vpn: true
+  # Block public and residential proxies where identifiable.
+  proxy: true
+  # Block Tor exit-node connections.
+  tor: true
+  # Block datacenter and hosting-provider IP addresses.
+  # Note: Enable with care; legitimate players on cloud gaming, mobile CGNAT, or
+  # unusual ISPs may share hosting ASNs. See 'overrides' below.
+  datacenter: false
+
+  # Strictness controls how uncertain or mixed classifications are treated:
+  #   LENIENT  - Only block high-confidence threats; ignore uncertain/mixed signals.
+  #   BALANCED - (Recommended) Block reliable VPN/Proxy/Tor/Datacenter matches while
+  #              respecting mobile, mixed-residential, and uncertain safeguards.
+  #   STRICT   - Block any matched threat category, including mixed-network signals.
+  strictness: BALANCED
+
+  # How providers are queried when cache misses occur:
+  #   FIRST_AVAILABLE - Query enabled providers in priority order until one succeeds.
+  #                     Minimizes API usage and latency.
+  #   AGGREGATE       - Query all enabled providers concurrently and merge flags.
+  strategy: FIRST_AVAILABLE
+
+  # Behavior when all external providers fail, time out, or hit rate limits:
+  #   FAIL_OPEN   - (Recommended) Allow players to join so API outages never lock out legitimate users.
+  #   FAIL_CLOSED - Block unverified connections during provider outages.
+  fail-mode: FAIL_OPEN
+
+  # Maximum time (milliseconds) to wait for an external provider HTTP request.
+  connection-timeout-ms: 3000
+
+cache:
+  # How long IP classifications remain cached (minutes). Set to 0 to disable caching.
+  duration-minutes: 360
+  # Maximum number of IP entries retained in the fast L1 in-memory cache.
+  max-entries: 10000
+  # Persist cached classifications in SQLite so they survive server restarts.
+  persist-to-sqlite: true
+
+tor-exit-list:
+  # Maintains an in-memory Tor exit list refreshed asynchronously in the background.
+  # Allows instant O(1) Tor exit-node detection without consuming API quotas.
+  enabled: true
+  url: "https://check.torproject.org/torbulkexitlist"
+  refresh-minutes: 60
+
+providers:
+  # proxycheck.io (Free tier works without an API key; key increases daily quota)
+  proxycheck:
+    enabled: true
+    api-key: ""
+    priority: 1
+    cooldown-seconds: 60
+    endpoint-url: "https://proxycheck.io/v2"
+
+  # ip-api.com (Free HTTP tier requires no key; Pro HTTPS requires an API key)
+  ip-api:
+    enabled: true
+    api-key: ""
+    priority: 2
+    cooldown-seconds: 60
+    endpoint-url: ""
+
+  # iphub.info (Requires a free or paid API key from https://iphub.info)
+  iphub:
+    enabled: false
+    api-key: ""
+    priority: 3
+    cooldown-seconds: 60
+    endpoint-url: "https://v2.api.iphub.info/ip"
+
+  # vpnapi.io (Requires an API key from https://vpnapi.io)
+  vpnapi-io:
+    enabled: false
+    api-key: ""
+    priority: 4
+    cooldown-seconds: 60
+    endpoint-url: "https://vpnapi.io/api"
+
+overrides:
+  # Do not block mobile carrier connections solely because a provider flags hosting/datacenter.
+  allow-mobile-networks: true
+  # Do not block mixed residential/hosting networks (e.g., IPHub block=2) unless strictness is STRICT.
+  allow-mixed-residential: true
+  # Never assume an IP is malicious when a provider marks the classification uncertain.
+  ignore-uncertain: true
+
+  # Trusted ASNs that should always be allowed (e.g. mobile carriers or campus networks).
+  # Format: "AS12345" or "12345"
+  trusted-asns: []
+
+  # Case-insensitive ISP/Organization name substrings to trust (useful for mobile/satellite ISPs).
+  # Example: ["Starlink", "T-Mobile", "Verizon Wireless"]
+  trusted-isp-keywords: []
+
+  # ASNs to always block regardless of provider classification.
+  blocked-asns: []
+
+whitelist:
+  # Static trusted player usernames (case-insensitive; works in both online and offline mode).
+  players: []
+  # Static trusted player UUIDs.
+  uuids: []
+  # Static trusted IPv4/IPv6 addresses or CIDR ranges (e.g. "203.0.113.5", "198.51.100.0/24", "2001:db8::/32").
+  ips: []
+
+logging:
+  # Record blocked connection attempts in SQLite.
+  log-blocked: true
+  # Record allowed connection checks in SQLite (off by default to minimize disk writes).
+  log-allowed: false
+  # Print blocked connection notices to the server console.
+  console-alerts: true
+  # Notify online staff with permission 'gatekeep.notify' when a connection is blocked.
+  notify-staff: true
+  # Mask IP addresses (/24 for IPv4, /48 for IPv6) in stored logs and console alerts.
+  anonymize-ips: false
+  # Automatically prune audit logs older than this many days.
+  retention-days: 30
+
+messages:
+  prefix: "<dark_gray>[<aqua>Gatekeep<dark_gray>] "
+  kick:
+    default: "<red><bold>Connection Blocked</bold><newline><gray>Your network connection was rejected by Gatekeep.<newline><dark_gray>Reason: <white>{reason}"
+    vpn: "<red><bold>VPN Detected</bold><newline><gray>Connections through VPN services are not permitted on this server.<newline><dark_gray>If you believe this is an error, contact server staff."
+    proxy: "<red><bold>Proxy Detected</bold><newline><gray>Connections through proxy servers are not permitted on this server.<newline><dark_gray>Disable your proxy and try again."
+    tor: "<red><bold>Tor Connection Blocked</bold><newline><gray>Connections from Tor exit nodes are not permitted on this server."
+    datacenter: "<red><bold>Hosting Network Blocked</bold><newline><gray>Connections from datacenter or hosting IPs are restricted.<newline><dark_gray>Contact staff if you are on a legitimate ISP or mobile network."
+    asn: "<red><bold>Network Restricted</bold><newline><gray>Your network provider ({asn}) is restricted on this server."
+    fail-closed: "<red><bold>Verification Unavailable</bold><newline><gray>Unable to verify your network at this time. Please try again shortly."
