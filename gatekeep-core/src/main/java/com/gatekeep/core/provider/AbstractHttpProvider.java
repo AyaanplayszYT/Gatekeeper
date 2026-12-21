@@ -110,7 +110,7 @@ public abstract class AbstractHttpProvider implements DetectionProvider {
             request = buildRequest(normalizedIp);
         } catch (Exception e) {
             return CompletableFuture.completedFuture(
-                    new ProviderResult.Failure(name, "Failed to build request: " + e.getMessage()));
+                    new ProviderResult.Failure(name, "Failed to build request: " + redactSecrets(e.getMessage())));
         }
 
         return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
@@ -118,8 +118,9 @@ public abstract class AbstractHttpProvider implements DetectionProvider {
                 .exceptionally(ex -> {
                     recordTransientFailure();
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    LOGGER.debug("Provider {} request error for {}: {}", name, normalizedIp, cause.getMessage());
-                    return new ProviderResult.Failure(name, cause.getClass().getSimpleName() + ": " + cause.getMessage());
+                    String safeMsg = redactSecrets(cause.getMessage());
+                    LOGGER.debug("Provider {} request error for {}: {}", name, normalizedIp, safeMsg);
+                    return new ProviderResult.Failure(name, cause.getClass().getSimpleName() + ": " + safeMsg);
                 });
     }
 
@@ -138,6 +139,19 @@ public abstract class AbstractHttpProvider implements DetectionProvider {
     protected static String trimTrailingSlash(String url) {
         if (url == null) return "";
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    private String redactSecrets(String message) {
+        if (message == null || message.isEmpty() || !settings.hasApiKey()) {
+            return message;
+        }
+        String key = settings.apiKey();
+        String redacted = message.replace(key, "[REDACTED]");
+        String encodedKey = encode(key);
+        if (!encodedKey.equals(key)) {
+            redacted = redacted.replace(encodedKey, "[REDACTED]");
+        }
+        return redacted;
     }
 
     protected abstract HttpRequest buildRequest(String normalizedIp);

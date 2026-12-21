@@ -5,12 +5,14 @@ import com.gatekeep.core.model.NetworkClassification;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Thread-safe, bounded L1 in-memory IP classification cache with configurable TTL.
+ * Thread-safe, bounded L1 in-memory LRU IP classification cache with configurable TTL.
  */
 public final class InMemoryIpCache {
 
@@ -20,8 +22,8 @@ public final class InMemoryIpCache {
         }
     }
 
-    private final ConcurrentHashMap<String, CacheEntry> entries = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedDeque<String> insertionOrder = new ConcurrentLinkedDeque<>();
+    private final ReentrantLock lock = new ReentrantLock();
+    private final LinkedHashMap<String, CacheEntry> entries = new LinkedHashMap<>(128, 0.75f, true);
     private final Clock clock;
     private volatile int maxEntries;
     private volatile Duration ttl;
@@ -33,24 +35,34 @@ public final class InMemoryIpCache {
     }
 
     public void reconfigure(int maxEntries, Duration ttl) {
-        this.maxEntries = Math.max(100, maxEntries);
-        this.ttl = ttl;
-        evictIfNeeded();
+        lock.lock();
+        try {
+            this.maxEntries = Math.max(100, maxEntries);
+            this.ttl = ttl;
+            evictIfNeededLocked();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public Optional<NetworkClassification> get(String normalizedIp) {
         if (normalizedIp == null || ttl.isZero() || ttl.isNegative()) {
             return Optional.empty();
         }
-        CacheEntry entry = entries.get(normalizedIp);
-        if (entry == null) {
-            return Optional.empty();
+        lock.lock();
+        try {
+            CacheEntry entry = entries.get(normalizedIp);
+            if (entry == null) {
+                return Optional.empty();
+            }
+            if (entry.isExpired(clock.instant())) {
+                entries.remove(normalizedIp);
+                return Optional.empty();
+            }
+            return Optional.of(entry.classification());
+        } finally {
+            lock.unlock();
         }
-        if (entry.isExpired(clock.instant())) {
-            entries.remove(normalizedIp, entry);
-            return Optional.empty();
-        }
-        return Optional.of(entry.classification());
     }
 
     public void put(NetworkClassification classification) {
@@ -58,48 +70,72 @@ public final class InMemoryIpCache {
             return;
         }
         Instant expiresAt = clock.instant().plus(ttl);
-        entries.put(classification.ip(), new CacheEntry(classification, expiresAt));
-        insertionOrder.addLast(classification.ip());
-        evictIfNeeded();
+        lock.lock();
+        try {
+            entries.put(classification.ip(), new CacheEntry(classification, expiresAt));
+            evictIfNeededLocked();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void invalidate(String normalizedIp) {
-        if (normalizedIp != null) {
+        if (normalizedIp == null) {
+            return;
+        }
+        lock.lock();
+        try {
             entries.remove(normalizedIp);
+        } finally {
+            lock.unlock();
         }
     }
 
     public void clear() {
-        entries.clear();
-        insertionOrder.clear();
+        lock.lock();
+        try {
+            entries.clear();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public int size() {
-        return entries.size();
+        lock.lock();
+        try {
+            return entries.size();
+        } finally {
+            lock.unlock();
+        }
     }
 
     public int evictExpired() {
         Instant now = clock.instant();
         int removed = 0;
-        for (var it = entries.entrySet().iterator(); it.hasNext(); ) {
-            var e = it.next();
-            if (e.getValue().isExpired(now)) {
-                if (entries.remove(e.getKey(), e.getValue())) {
+        lock.lock();
+        try {
+            Iterator<Map.Entry<String, CacheEntry>> it = entries.entrySet().iterator();
+            while (it.hasNext()) {
+                if (it.next().getValue().isExpired(now)) {
+                    it.remove();
                     removed++;
                 }
             }
+            return removed;
+        } finally {
+            lock.unlock();
         }
-        return removed;
     }
 
-    private void evictIfNeeded() {
+    private void evictIfNeededLocked() {
         int limit = maxEntries;
-        while (entries.size() > limit) {
-            String oldest = insertionOrder.pollFirst();
-            if (oldest == null) {
-                break;
-            }
-            entries.remove(oldest);
+        if (entries.size() <= limit) {
+            return;
+        }
+        Iterator<Map.Entry<String, CacheEntry>> it = entries.entrySet().iterator();
+        while (entries.size() > limit && it.hasNext()) {
+            it.next();
+            it.remove();
         }
     }
 }

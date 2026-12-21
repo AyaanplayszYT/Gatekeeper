@@ -146,6 +146,9 @@ public final class GatekeepPlugin extends JavaPlugin {
         if (storage != null) {
             storage.close();
         }
+        if (httpClient != null) {
+            httpClient.shutdownNow();
+        }
         if (asyncExecutor != null) {
             asyncExecutor.shutdown();
         }
