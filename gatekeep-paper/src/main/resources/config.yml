@@ -90,6 +90,17 @@ providers:
     cooldown-seconds: 60
     endpoint-url: "https://vpnapi.io/api"
 
+  # VPNDetection (Works without an API key; a free key keeps the VPN flag on every lookup, and a paid key
+  # adds proxy and hosting flags: https://vpndetection.io/?utm_source=github&utm_medium=referral&utm_campaign=integration-gatekeeper
+  # Terms: https://vpndetection.io/terms?utm_source=github&utm_medium=referral&utm_campaign=integration-gatekeeper
+  # Privacy: https://vpndetection.io/privacy?utm_source=github&utm_medium=referral&utm_campaign=integration-gatekeeper)
+  vpndetection:
+    enabled: false
+    api-key: ""
+    priority: 5
+    cooldown-seconds: 60
+    endpoint-url: "https://api.vpndetection.io"
+
 overrides:
   # Do not block mobile carrier connections solely because a provider flags hosting/datacenter.
   allow-mobile-networks: true

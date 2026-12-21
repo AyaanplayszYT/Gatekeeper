@@ -42,6 +42,7 @@ Gatekeep blocks unwanted connections from commercial VPNs, proxies, Tor exit nod
 | **ip-api.com** | Free HTTP or Pro key | Proxy/VPN, Hosting/Datacenter, Mobile Carrier, ASN, ISP |
 | **iphub.info** | API key | Residential (`0`), Non-residential (`1`), Mixed (`2`), ASN, ISP |
 | **vpnapi.io** | API key | Explicit VPN, Proxy, Tor, Relay flags, ASN, Org |
+| **[VPNDetection](https://vpndetection.io/?utm_source=github&utm_medium=referral&utm_campaign=integration-gatekeeper)** | No key needed; free key keeps the VPN flag | VPN, Tor, Relay, ASN, Org; Proxy and Hosting with a paid key |
 
 ### Resilient Detection Engine
 - **Single-Flight Request Coalescing** — Concurrent logins from the same IP share a single external API request.
@@ -136,7 +137,7 @@ See [`gatekeep-paper/src/main/resources/config.yml`](gatekeep-paper/src/main/res
 - `detection`: `vpn`, `proxy`, `tor`, `datacenter`, `strictness`, `strategy`, `fail-mode`, `connection-timeout-ms`
 - `cache`: `duration-minutes`, `max-entries`, `persist-to-sqlite`
 - `tor-exit-list`: `enabled`, `url`, `refresh-minutes`
-- `providers`: `proxycheck`, `ip-api`, `iphub`, `vpnapi-io`
+- `providers`: `proxycheck`, `ip-api`, `iphub`, `vpnapi-io`, `vpndetection`
 - `overrides`: `allow-mobile-networks`, `allow-mixed-residential`, `ignore-uncertain`, `trusted-asns`, `trusted-isp-keywords`, `blocked-asns`
 - `whitelist`: `players`, `uuids`, `ips`
 - `logging`: `log-blocked`, `log-allowed`, `console-alerts`, `notify-staff`, `anonymize-ips`, `retention-days`

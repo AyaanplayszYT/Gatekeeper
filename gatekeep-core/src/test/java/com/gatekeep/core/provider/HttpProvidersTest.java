@@ -14,6 +14,7 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -148,6 +149,77 @@ class HttpProvidersTest {
         assertTrue(c.tor());
         assertFalse(c.vpn());
         assertEquals("AS13335", c.asn());
+    }
+
+    @Test
+    void vpnDetectionParsesKeylessFlagsAndSendsKey() {
+        AtomicReference<String> auth = new AtomicReference<>();
+        server.createContext("/203.0.113.10", ex -> {
+            auth.set(ex.getRequestHeaders().getFirst("Authorization"));
+            respond(ex, 200, """
+                    {
+                      "ip": "203.0.113.10",
+                      "is_vpn": true,
+                      "is_relay": false,
+                      "is_tor": false,
+                      "location": { "country": "AT" },
+                      "asn": { "asn": 9009, "name": "M247 Europe SRL" }
+                    }
+                    """);
+        });
+
+        VpnDetectionProvider keyless = new VpnDetectionProvider(
+                new ProviderSettings(true, "", 5, 60, baseUrl), 2000, client, Clock.systemUTC());
+        assertTrue(keyless.isAvailable());
+        ProviderResult res = keyless.checkIp("203.0.113.10").join();
+        assertInstanceOf(ProviderResult.Success.class, res);
+        var c = ((ProviderResult.Success) res).classification();
+        assertTrue(c.vpn());
+        assertFalse(c.tor());
+        assertEquals("AS9009", c.asn());
+        assertEquals("AT", c.countryCode());
+        assertNull(auth.get());
+
+        VpnDetectionProvider keyed = new VpnDetectionProvider(
+                new ProviderSettings(true, "free-key", 5, 60, baseUrl + "/"), 2000, client, Clock.systemUTC());
+        assertInstanceOf(ProviderResult.Success.class, keyed.checkIp("203.0.113.10").join());
+        assertEquals("Bearer free-key", auth.get());
+    }
+
+    @Test
+    void vpnDetectionTreatsMissingVpnFlagAsUnknownAndReadsPaidFlags() {
+        server.createContext("/203.0.113.20", ex -> respond(ex, 200, """
+                { "ip": "203.0.113.20", "is_relay": false, "is_tor": false, "asn": { "asn": 20712 } }
+                """));
+        server.createContext("/203.0.113.30", ex -> respond(ex, 200, """
+                { "ip": "203.0.113.30", "is_relay": false, "is_tor": true, "asn": { "asn": 60729 } }
+                """));
+        server.createContext("/203.0.113.40", ex -> respond(ex, 200, """
+                { "ip": "203.0.113.40", "is_vpn": false, "is_tor": false, "is_resproxy": true, "is_hosting": true }
+                """));
+        server.createContext("/203.0.113.50", ex -> respond(ex, 401, """
+                { "error": "invalid API key" }
+                """));
+
+        VpnDetectionProvider provider = new VpnDetectionProvider(
+                new ProviderSettings(true, "", 5, 60, baseUrl), 2000, client, Clock.systemUTC());
+
+        assertInstanceOf(ProviderResult.Unavailable.class, provider.checkIp("203.0.113.20").join());
+
+        ProviderResult tor = provider.checkIp("203.0.113.30").join();
+        assertInstanceOf(ProviderResult.Success.class, tor);
+        assertTrue(((ProviderResult.Success) tor).classification().tor());
+
+        ProviderResult paid = provider.checkIp("203.0.113.40").join();
+        assertInstanceOf(ProviderResult.Success.class, paid);
+        var c = ((ProviderResult.Success) paid).classification();
+        assertTrue(c.proxy());
+        assertTrue(c.datacenter());
+        assertFalse(c.vpn());
+
+        ProviderResult bad = provider.checkIp("203.0.113.50").join();
+        assertInstanceOf(ProviderResult.Failure.class, bad);
+        assertEquals("invalid API key", ((ProviderResult.Failure) bad).error());
     }
 
     @Test

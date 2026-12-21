@@ -28,6 +28,7 @@ public record GatekeepConfig(
         ProviderSettings ipApi,
         ProviderSettings ipHub,
         ProviderSettings vpnApiIo,
+        ProviderSettings vpnDetection,
         boolean allowMobileNetworks,
         boolean allowMixedResidential,
         boolean ignoreUncertain,
@@ -51,6 +52,7 @@ public record GatekeepConfig(
         Objects.requireNonNull(ipApi, "ipApi");
         Objects.requireNonNull(ipHub, "ipHub");
         Objects.requireNonNull(vpnApiIo, "vpnApiIo");
+        Objects.requireNonNull(vpnDetection, "vpnDetection");
         trustedAsns = Set.copyOf(trustedAsns);
         trustedIspKeywords = List.copyOf(trustedIspKeywords);
         blockedAsns = Set.copyOf(blockedAsns);
@@ -130,6 +132,7 @@ public record GatekeepConfig(
         private ProviderSettings ipApi = new ProviderSettings(true, "", 2, 60, "http://ip-api.com/json");
         private ProviderSettings ipHub = new ProviderSettings(false, "", 3, 60, "https://v2.api.iphub.info/ip");
         private ProviderSettings vpnApiIo = new ProviderSettings(false, "", 4, 60, "https://vpnapi.io/api");
+        private ProviderSettings vpnDetection = new ProviderSettings(false, "", 5, 60, "https://api.vpndetection.io");
         private boolean allowMobileNetworks = true;
         private boolean allowMixedResidential = true;
         private boolean ignoreUncertain = true;
@@ -163,6 +166,7 @@ public record GatekeepConfig(
         public Builder ipApi(ProviderSettings ipApi) { this.ipApi = ipApi; return this; }
         public Builder ipHub(ProviderSettings ipHub) { this.ipHub = ipHub; return this; }
         public Builder vpnApiIo(ProviderSettings vpnApiIo) { this.vpnApiIo = vpnApiIo; return this; }
+        public Builder vpnDetection(ProviderSettings vpnDetection) { this.vpnDetection = vpnDetection; return this; }
         public Builder allowMobileNetworks(boolean allowMobileNetworks) { this.allowMobileNetworks = allowMobileNetworks; return this; }
         public Builder allowMixedResidential(boolean allowMixedResidential) { this.allowMixedResidential = allowMixedResidential; return this; }
         public Builder ignoreUncertain(boolean ignoreUncertain) { this.ignoreUncertain = ignoreUncertain; return this; }
@@ -182,7 +186,7 @@ public record GatekeepConfig(
                     enabled, detectVpn, detectProxy, detectTor, detectDatacenter,
                     strictness, failMode, strategy, connectionTimeoutMs, cacheDurationMinutes,
                     cacheMaxEntries, persistCacheToSqlite, torListEnabled, torListUrl,
-                    torListRefreshMinutes, proxyCheck, ipApi, ipHub, vpnApiIo,
+                    torListRefreshMinutes, proxyCheck, ipApi, ipHub, vpnApiIo, vpnDetection,
                     allowMobileNetworks, allowMixedResidential, ignoreUncertain,
                     trustedAsns, trustedIspKeywords, blockedAsns,
                     whitelistedPlayers, whitelistedUuids, whitelistedIps,

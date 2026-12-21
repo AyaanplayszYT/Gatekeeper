@@ -78,6 +78,8 @@ public final class PaperConfigLoader {
                         false, 3, "https://v2.api.iphub.info/ip"))
                 .vpnApiIo(loadProvider(cfg.getConfigurationSection("providers.vpnapi-io"),
                         false, 4, "https://vpnapi.io/api"))
+                .vpnDetection(loadProvider(cfg.getConfigurationSection("providers.vpndetection"),
+                        false, 5, "https://api.vpndetection.io"))
                 .allowMobileNetworks(cfg.getBoolean("overrides.allow-mobile-networks", true))
                 .allowMixedResidential(cfg.getBoolean("overrides.allow-mixed-residential", true))
                 .ignoreUncertain(cfg.getBoolean("overrides.ignore-uncertain", true))

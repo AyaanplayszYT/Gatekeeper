@@ -11,6 +11,7 @@ import com.gatekeep.core.provider.IpHubProvider;
 import com.gatekeep.core.provider.ProxyCheckProvider;
 import com.gatekeep.core.provider.TorExitListProvider;
 import com.gatekeep.core.provider.VpnApiIoProvider;
+import com.gatekeep.core.provider.VpnDetectionProvider;
 import com.gatekeep.core.storage.SqliteStorage;
 import com.gatekeep.paper.boot.GatekeepBootloader;
 import com.gatekeep.paper.command.GatekeepCommandHandler;
@@ -191,7 +192,8 @@ public final class GatekeepPlugin extends JavaPlugin {
                 new ProxyCheckProvider(cfg.proxyCheck(), cfg.connectionTimeoutMs(), httpClient, clock),
                 new IpApiProvider(cfg.ipApi(), cfg.connectionTimeoutMs(), httpClient, clock),
                 new IpHubProvider(cfg.ipHub(), cfg.connectionTimeoutMs(), httpClient, clock),
-                new VpnApiIoProvider(cfg.vpnApiIo(), cfg.connectionTimeoutMs(), httpClient, clock)
+                new VpnApiIoProvider(cfg.vpnApiIo(), cfg.connectionTimeoutMs(), httpClient, clock),
+                new VpnDetectionProvider(cfg.vpnDetection(), cfg.connectionTimeoutMs(), httpClient, clock)
         );
     }
 
