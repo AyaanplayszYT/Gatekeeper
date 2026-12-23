@@ -7,12 +7,22 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v1.0.0). Leave empty to update the rolling build.'
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Build & Test (${{ matrix.paperVersion }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -41,7 +51,10 @@ jobs:
       - name: Resolve build version
         id: version
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == v* ]]; then
+          INPUT_TAG="${{ inputs.release_tag }}"
+          if [[ -n "$INPUT_TAG" ]]; then
+            echo "jar_version=${INPUT_TAG#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == v* ]]; then
             echo "jar_version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           else
             echo "jar_version=$(grep -E '^version=' gradle.properties | cut -d'=' -f2 | tr -d '\r[:space:]')" >> "$GITHUB_OUTPUT"
@@ -50,40 +63,122 @@ jobs:
       - name: Build and run tests against Paper ${{ matrix.paperVersion }}
         run: ./gradlew build "-PpaperVersion=${{ matrix.paperVersion }}" "-Pversion=${{ steps.version.outputs.jar_version }}" --no-daemon
 
-      - name: Upload plugin JAR artifact
+      - name: Generate SHA-256 checksum
+        if: matrix.paperVersion == '26.3.build.277-stable'
+        working-directory: gatekeep-paper/build/libs
+        run: |
+          JAR_FILE=$(ls Gatekeep-*.jar | head -n 1)
+          sha256sum "$JAR_FILE" > "${JAR_FILE}.sha256"
+
+      - name: Upload plugin JAR & checksum
         if: matrix.paperVersion == '26.3.build.277-stable'
         uses: actions/upload-artifact@v4
         with:
           name: Gatekeep-plugin-jar
-          path: gatekeep-paper/build/libs/Gatekeep-*.jar
+          path: |
+            gatekeep-paper/build/libs/Gatekeep-*.jar
+            gatekeep-paper/build/libs/Gatekeep-*.jar.sha256
 
   release:
+    name: Publish GitHub Release
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download built plugin JAR
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Download built plugin JAR & checksum
         uses: actions/download-artifact@v4
         with:
           name: Gatekeep-plugin-jar
           path: dist
 
-      - name: Publish tagged GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Gatekeep-*.jar
-          generate_release_notes: true
-          overwrite_files: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          JAR_PATH=$(ls dist/Gatekeep-*.jar | head -n 1)
+          JAR_NAME=$(basename "$JAR_PATH")
+          SHA256=$(cut -d' ' -f1 "${JAR_PATH}.sha256")
+          INPUT_TAG="${{ inputs.release_tag }}"
 
-      - name: Update rolling latest pre-release
-        if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Latest Dev Build
-          prerelease: true
-          files: dist/Gatekeep-*.jar
-          generate_release_notes: true
-          overwrite_files: true
+          if [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+            IS_TAGGED=true
+          elif [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == v* ]]; then
+            TAG="${{ github.ref_name }}"
+            IS_TAGGED=true
+          else
+            TAG="latest"
+            IS_TAGGED=false
+          fi
+
+          if [[ "$IS_TAGGED" == "true" ]]; then
+            TITLE="Gatekeep ${TAG}"
+            IS_PRE="false"
+            IS_LATEST="true"
+          else
+            TITLE="Gatekeep Latest Build ($(git rev-parse --short HEAD))"
+            # Keep 'latest' visible as Latest on the repo sidebar until a v* release is published
+            if gh release list --limit 20 --json tagName,isPrerelease -q '.[] | select(.tagName != "latest" and .isPrerelease == false) | .tagName' | grep -q .; then
+              IS_PRE="true"
+              IS_LATEST="false"
+            else
+              IS_PRE="false"
+              IS_LATEST="true"
+            fi
+          fi
+
+          COMMITS=$(git log -n 10 --pretty=format:"- \`%h\` %s (%an)")
+          sed 's/^          //' > release_notes.md <<EOF
+          ## Gatekeep Plugin Release
+
+          Drop \`${JAR_NAME}\` into your server's \`plugins/\` folder and restart.
+
+          ### Compatibility
+          - **Servers:** Paper **26.3 – 26.4.1** (primary), Purpur, Folia, Spigot, CraftBukkit
+          - **Java:** **Java 25 LTS**
+
+          ### Verification
+          - **Artifact:** \`${JAR_NAME}\`
+          - **SHA-256:** \`${SHA256}\`
+          - **Commit:** \`${{ github.sha }}\`
+
+          ### Recent Changes
+          ${COMMITS}
+          EOF
+
+          # Keep rolling 'latest' tag (or new dispatch tag) pointing to the built commit
+          if [[ "$TAG" == "latest" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f latest "${{ github.sha }}"
+            git push -f origin latest
+          elif ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f "$TAG" "${{ github.sha }}"
+            git push -f origin "$TAG"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file release_notes.md \
+              --prerelease="$IS_PRE" \
+              --latest="$IS_LATEST"
+          else
+            CREATE_ARGS=(--title "$TITLE" --notes-file release_notes.md)
+            if [[ "$IS_PRE" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if [[ "$IS_LATEST" == "true" ]]; then
+              CREATE_ARGS+=(--latest)
+            fi
+            gh release create "$TAG" dist/* "${CREATE_ARGS[@]}"
+          fi
