@@ -20,6 +20,7 @@ permissions:
       gatekeep.command.info: true
       gatekeep.command.logs: true
       gatekeep.command.cache: true
+      gatekeep.command.discord: true
       gatekeep.notify: true
   gatekeep.notify:
     description: Receive live alerts when Gatekeep blocks a connection.
@@ -44,4 +45,7 @@ permissions:
     default: op
   gatekeep.command.cache:
     description: Allows inspecting and clearing Gatekeep IP caches.
+    default: op
+  gatekeep.command.discord:
+    description: Allows checking and testing Gatekeep Discord alert integration.
     default: op

@@ -1,5 +1,6 @@
 package com.gatekeep.paper.command;
 
+import com.gatekeep.core.discord.DiscordAlertService;
 import com.gatekeep.core.engine.DetectionEngine;
 import com.gatekeep.core.engine.StatsTracker;
 import com.gatekeep.core.engine.WhitelistManager;
@@ -43,6 +44,7 @@ public final class GatekeepCommandHandler {
     private final StatsTracker statsTracker;
     private final TorExitListProvider torExitListProvider;
     private final GatekeepStorage storage;
+    private final DiscordAlertService discordAlertService;
 
     public GatekeepCommandHandler(
             GatekeepPlugin plugin,
@@ -50,7 +52,8 @@ public final class GatekeepCommandHandler {
             WhitelistManager whitelistManager,
             StatsTracker statsTracker,
             TorExitListProvider torExitListProvider,
-            GatekeepStorage storage
+            GatekeepStorage storage,
+            DiscordAlertService discordAlertService
     ) {
         this.plugin = plugin;
         this.engine = engine;
@@ -58,6 +61,7 @@ public final class GatekeepCommandHandler {
         this.statsTracker = statsTracker;
         this.torExitListProvider = torExitListProvider;
         this.storage = storage;
+        this.discordAlertService = discordAlertService;
     }
 
     public static boolean hasAnyPermission(CommandSender sender) {
@@ -68,7 +72,8 @@ public final class GatekeepCommandHandler {
                 || sender.hasPermission("gatekeep.command.whitelist")
                 || sender.hasPermission("gatekeep.command.info")
                 || sender.hasPermission("gatekeep.command.logs")
-                || sender.hasPermission("gatekeep.command.cache");
+                || sender.hasPermission("gatekeep.command.cache")
+                || sender.hasPermission("gatekeep.command.discord");
     }
 
     public boolean handleBukkitCommand(CommandSender sender, String[] args) {
@@ -149,6 +154,14 @@ public final class GatekeepCommandHandler {
                     executeCacheStatus(sender);
                 }
             }
+            case "discord" -> {
+                if (!checkPerm(sender, "gatekeep.command.discord")) return true;
+                if (args.length >= 2 && "test".equalsIgnoreCase(args[1])) {
+                    executeDiscordTest(sender);
+                } else {
+                    executeDiscordStatus(sender);
+                }
+            }
             default -> sendHelp(sender);
         }
         return true;
@@ -172,6 +185,7 @@ public final class GatekeepCommandHandler {
                 subs.add("history");
             }
             if (sender.hasPermission("gatekeep.command.cache")) subs.add("cache");
+            if (sender.hasPermission("gatekeep.command.discord")) subs.add("discord");
             if (sender.hasPermission("gatekeep.command.reload")) subs.add("reload");
             if (sender.hasPermission("gatekeep.command.info")) subs.add("info");
             subs.add("help");
@@ -199,6 +213,11 @@ public final class GatekeepCommandHandler {
                         .filter(s -> s.startsWith(partial))
                         .toList();
             }
+            if ("discord".equals(sub) && sender.hasPermission("gatekeep.command.discord")) {
+                return List.of("status", "test").stream()
+                        .filter(s -> s.startsWith(partial))
+                        .toList();
+            }
         }
         return List.of();
     }
@@ -213,6 +232,7 @@ public final class GatekeepCommandHandler {
         send(sender, " <dark_gray>• <white>/gatekeep whitelist <player|ip|cidr|asn> [reason] <dark_gray>- <gray>Trust an entry");
         send(sender, " <dark_gray>• <white>/gatekeep unwhitelist <target> <dark_gray>- <gray>Remove a trusted entry");
         send(sender, " <dark_gray>• <white>/gatekeep cache <status|clear> <dark_gray>- <gray>Manage IP caches");
+        send(sender, " <dark_gray>• <white>/gatekeep discord <status|test> <dark_gray>- <gray>Check or test Discord alerts");
         send(sender, " <dark_gray>• <white>/gatekeep reload <dark_gray>- <gray>Reload config.yml and secrets.yml");
         send(sender, " <dark_gray>• <white>/gatekeep info <dark_gray>- <gray>Display plugin & provider status");
     }
@@ -314,6 +334,34 @@ public final class GatekeepCommandHandler {
                         send(sender, prefix() + "<green>Cleared L1 memory cache and L2 SQLite IP cache.");
                     }
                 }));
+    }
+
+    public void executeDiscordStatus(CommandSender sender) {
+        var d = plugin.currentConfig().discordConfig();
+        String ch = discordAlertService.currentChannelId();
+        send(sender, prefix() + "<aqua><bold>Discord Alerts Status</bold>");
+        send(sender, " <gray>Enabled: " + (d.enabled() ? "<green>true" : "<red>false <dark_gray>(set discord.enabled: true in config.yml)")
+                + " <dark_gray>| <gray>Mode: <white>" + d.mode().name());
+        send(sender, " <gray>Bot Token: " + (d.hasBotToken() ? "<green>configured" : "<dark_gray>not set")
+                + " <dark_gray>| <gray>Webhook: " + (d.hasWebhook() ? "<green>configured" : "<dark_gray>not set"));
+        send(sender, " <gray>Channel ID: <white>" + (ch != null && !ch.isBlank() ? ch : "none")
+                + " <dark_gray>| <gray>Category ID: <white>" + (d.hasCategoryId() ? d.categoryId() : "none"));
+        send(sender, " <gray>Run <white>/gatekeep discord test <gray>to send a live test alert.");
+    }
+
+    public void executeDiscordTest(CommandSender sender) {
+        send(sender, prefix() + "<gray>Sending test alert to Discord...");
+        discordAlertService.sendTestAlertAsync().whenComplete((result, err) -> runSync(() -> {
+            if (err != null) {
+                send(sender, prefix() + "<red>Discord test failed: " + err.getMessage());
+                return;
+            }
+            if (result.success()) {
+                send(sender, prefix() + "<green>" + result.message());
+            } else {
+                send(sender, prefix() + "<red>" + result.message());
+            }
+        }));
     }
 
     public void executeReload(CommandSender sender) {

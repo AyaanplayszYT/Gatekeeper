@@ -90,6 +90,20 @@ public final class GatekeepCommand {
                             handler.executeCacheClear(ctx.getSource().getSender());
                             return Command.SINGLE_SUCCESS;
                         })))
+                .then(Commands.literal("discord")
+                        .requires(src -> src.getSender().hasPermission("gatekeep.command.discord"))
+                        .executes(ctx -> {
+                            handler.executeDiscordStatus(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        })
+                        .then(Commands.literal("status").executes(ctx -> {
+                            handler.executeDiscordStatus(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        }))
+                        .then(Commands.literal("test").executes(ctx -> {
+                            handler.executeDiscordTest(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        })))
                 .then(Commands.literal("check")
                         .requires(src -> src.getSender().hasPermission("gatekeep.command.check"))
                         .then(Commands.argument("target", StringArgumentType.word())

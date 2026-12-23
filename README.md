@@ -114,6 +114,7 @@ Primary command: `/gatekeep` (alias: `/gk`)
 | `/gatekeep whitelist [target] [reason]` | List entries or trust a player, UUID, IP, CIDR, or ASN | `gatekeep.command.whitelist` |
 | `/gatekeep unwhitelist <target>` | Remove a persistent entry from the SQLite whitelist | `gatekeep.command.whitelist` |
 | `/gatekeep cache <status\|clear>` | Inspect or clear L1 memory and L2 SQLite IP caches | `gatekeep.command.cache` |
+| `/gatekeep discord <status\|test>` | Check Discord config or send a test alert embed | `gatekeep.command.discord` |
 | `/gatekeep reload` | Reload `config.yml`, `secrets.yml`, providers, and whitelists | `gatekeep.command.reload` |
 | `/gatekeep info` | Display platform, active providers, Tor feed size, Discord & cache status | `gatekeep.command.info` |
 

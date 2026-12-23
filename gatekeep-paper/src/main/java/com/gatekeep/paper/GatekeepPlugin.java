@@ -101,7 +101,7 @@ public final class GatekeepPlugin extends JavaPlugin {
         );
 
         this.discordAlertService = new DiscordAlertService(httpClient, this::persistResolvedDiscordChannelId);
-        this.discordAlertService.configureAndInitialize(initialConfig.discordConfig());
+        initializeDiscordWithDiagnostics(initialConfig);
 
         List<DetectionProvider> providers = buildProviders(coreCfg, clock);
         this.detectionEngine = new DetectionEngine(
@@ -122,7 +122,7 @@ public final class GatekeepPlugin extends JavaPlugin {
         );
 
         GatekeepCommandHandler commandHandler = new GatekeepCommandHandler(
-                this, detectionEngine, whitelistManager, statsTracker, torExitListProvider, storage);
+                this, detectionEngine, whitelistManager, statsTracker, torExitListProvider, storage, discordAlertService);
         platform.registerCommand(this, commandHandler);
 
         scheduleMaintenance(coreCfg);
@@ -176,7 +176,7 @@ public final class GatekeepPlugin extends JavaPlugin {
 
         List<DetectionProvider> providers = buildProviders(coreCfg, Clock.systemUTC());
         detectionEngine.reload(coreCfg, providers);
-        discordAlertService.configureAndInitialize(reloaded.discordConfig());
+        initializeDiscordWithDiagnostics(reloaded);
         rescheduleTorTask(coreCfg);
 
         if (coreCfg.torListEnabled()) {
@@ -198,6 +198,25 @@ public final class GatekeepPlugin extends JavaPlugin {
 
     public ExecutorService asyncExecutor() {
         return asyncExecutor;
+    }
+
+    private void initializeDiscordWithDiagnostics(LoadedConfig cfg) {
+        var d = cfg.discordConfig();
+        if (!d.enabled()) {
+            if (d.hasBotToken() || d.hasWebhook() || d.hasChannelId() || d.hasCategoryId()) {
+                getLogger().warning("Discord credentials/IDs are configured, but discord.enabled is false in config.yml. "
+                        + "Set discord.enabled: true in config.yml and run /gatekeep reload.");
+            }
+            return;
+        }
+        discordAlertService.configureAndInitialize(d).thenAccept(channelId -> {
+            if (d.mode().name().equals("BOT_TOKEN") && (channelId == null || channelId.isBlank())) {
+                getLogger().warning("Discord alerts enabled, but no channel-id could be resolved. Run /gatekeep discord test for details.");
+            } else {
+                String target = d.mode().name().equals("WEBHOOK") ? "webhook" : "channel " + channelId;
+                getLogger().info("Discord alerts ready (" + d.mode().name() + " -> " + target + ").");
+            }
+        });
     }
 
     private void saveDefaultSecretsFile() {

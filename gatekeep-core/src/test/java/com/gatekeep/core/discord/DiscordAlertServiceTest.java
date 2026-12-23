@@ -158,6 +158,40 @@ class DiscordAlertServiceTest {
         }
     }
 
+    @Test
+    void testAlertReturnsDetailedDiagnosticsAndStripsBotPrefix() {
+        AtomicReference<String> auth = new AtomicReference<>();
+        server.createContext("/channels/12345/messages", ex -> {
+            auth.set(ex.getRequestHeaders().getFirst("Authorization"));
+            respond(ex, 200, "{ \"id\": \"99\" }");
+        });
+        server.createContext("/channels/54321/messages", ex ->
+                respond(ex, 403, "{ \"message\": \"Missing Access\", \"code\": 50001 }"));
+
+        try (DiscordAlertService service = new DiscordAlertService(client, null)) {
+            DiscordAlertConfig okCfg = new DiscordAlertConfig(
+                    true, DeliveryMode.BOT_TOKEN, "", "Bot my-raw-token",
+                    "12345", "", "gatekeep-alerts", true, List.of(),
+                    baseUrl, 0, "TestSMP");
+            service.configureAndInitialize(okCfg).join();
+
+            DiscordAlertService.TestResult ok = service.sendTestAlertAsync().join();
+            assertTrue(ok.success());
+            assertEquals("Bot my-raw-token", auth.get());
+
+            DiscordAlertConfig forbiddenCfg = new DiscordAlertConfig(
+                    true, DeliveryMode.BOT_TOKEN, "", "my-raw-token",
+                    "54321", "", "gatekeep-alerts", true, List.of(),
+                    baseUrl, 0, "TestSMP");
+            service.configureAndInitialize(forbiddenCfg).join();
+
+            DiscordAlertService.TestResult fail = service.sendTestAlertAsync().join();
+            assertFalse(fail.success());
+            assertTrue(fail.message().contains("HTTP 403"));
+            assertTrue(fail.message().contains("Missing Access"));
+        }
+    }
+
     private static String readBody(HttpExchange exchange) throws IOException {
         return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }

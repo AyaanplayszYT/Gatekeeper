@@ -91,8 +91,62 @@ public final class DiscordAlertService implements AutoCloseable {
         return CompletableFuture.completedFuture("");
     }
 
+    public record TestResult(boolean success, String message) {
+    }
+
     public String currentChannelId() {
         return resolvedChannelId.get();
+    }
+
+    public DiscordAlertConfig currentConfig() {
+        return configRef.get();
+    }
+
+    /**
+     * Sends an immediate test embed to the configured Discord webhook or channel and returns
+     * a clear diagnostic result.
+     */
+    public CompletableFuture<TestResult> sendTestAlertAsync() {
+        DiscordAlertConfig cfg = configRef.get();
+        if (!cfg.enabled()) {
+            return CompletableFuture.completedFuture(new TestResult(
+                    false, "discord.enabled is false in config.yml. Set it to true and run /gatekeep reload."));
+        }
+        if (cfg.mode() == DeliveryMode.WEBHOOK && !cfg.hasWebhook()) {
+            return CompletableFuture.completedFuture(new TestResult(
+                    false, "discord.mode is WEBHOOK, but webhook-url is empty in secrets.yml/config.yml."));
+        }
+        if (cfg.mode() == DeliveryMode.BOT_TOKEN && !cfg.hasBotToken()) {
+            return CompletableFuture.completedFuture(new TestResult(
+                    false, "discord.mode is BOT_TOKEN, but bot-token is empty in secrets.yml/config.yml."));
+        }
+
+        CompletableFuture<String> channelFuture = (cfg.mode() == DeliveryMode.BOT_TOKEN
+                && (resolvedChannelId.get() == null || resolvedChannelId.get().isBlank())
+                && cfg.hasCategoryId() && cfg.autoCreatePrivateChannel())
+                ? ensurePrivateChannelAsync(cfg)
+                : CompletableFuture.completedFuture(resolvedChannelId.get());
+
+        return channelFuture.thenApplyAsync(ch -> {
+            if (cfg.mode() == DeliveryMode.BOT_TOKEN && (ch == null || ch.isBlank())) {
+                return new TestResult(false,
+                        "No channel-id resolved. Set discord.channel-id or discord.category-id in secrets.yml.");
+            }
+            try {
+                JsonObject payload = buildTestEmbedPayload(cfg);
+                HttpRequest req = buildMessageRequest(cfg, ch, GSON.toJson(payload));
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                    String target = cfg.mode() == DeliveryMode.WEBHOOK ? "webhook" : "channel " + ch;
+                    return new TestResult(true, "Test alert delivered to Discord (" + target + ").");
+                }
+                String detail = extractDiscordError(resp.body());
+                return new TestResult(false, "Discord returned HTTP " + resp.statusCode()
+                        + (detail.isEmpty() ? "" : ": " + detail));
+            } catch (Exception e) {
+                return new TestResult(false, "Request error: " + redactSecrets(e.getMessage(), cfg));
+            }
+        });
     }
 
     public boolean enqueueBlockedAlert(String playerName, String displayIp, CheckDecision decision) {
@@ -252,39 +306,73 @@ public final class DiscordAlertService implements AutoCloseable {
 
     private void sendPayload(DiscordAlertConfig cfg, AlertPayload payload) throws Exception {
         String jsonBody = GSON.toJson(buildEmbedPayload(cfg, payload));
-        HttpRequest request;
-
-        if (cfg.mode() == DeliveryMode.WEBHOOK) {
-            if (!cfg.hasWebhook()) {
-                return;
-            }
-            request = HttpRequest.newBuilder(URI.create(cfg.webhookUrl()))
-                    .timeout(Duration.ofSeconds(6))
-                    .header("Content-Type", "application/json")
-                    .header("User-Agent", "Gatekeep/1.0")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
-                    .build();
-        } else {
-            String channel = resolvedChannelId.get();
-            if (!cfg.hasBotToken() || channel == null || channel.isBlank()) {
-                return;
-            }
-            request = HttpRequest.newBuilder(URI.create(cfg.apiBaseUrl() + "/channels/" + channel + "/messages"))
-                    .timeout(Duration.ofSeconds(6))
-                    .header("Authorization", "Bot " + cfg.botToken())
-                    .header("Content-Type", "application/json")
-                    .header("User-Agent", "Gatekeep (https://github.com/gatekeep/gatekeep, 1.0)")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
-                    .build();
+        if (cfg.mode() == DeliveryMode.WEBHOOK && !cfg.hasWebhook()) {
+            return;
         }
-
+        String channel = resolvedChannelId.get();
+        if (cfg.mode() == DeliveryMode.BOT_TOKEN && (!cfg.hasBotToken() || channel == null || channel.isBlank())) {
+            return;
+        }
+        HttpRequest request = buildMessageRequest(cfg, channel, jsonBody);
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() == 429) {
             long waitMs = parseRateLimitWaitMs(response);
             Thread.sleep(Math.min(waitMs, 15_000L));
         } else if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            LOGGER.warn("Discord alert delivery failed (HTTP {})", response.statusCode());
+            String detail = extractDiscordError(response.body());
+            LOGGER.warn("Discord alert delivery failed (HTTP {}){}",
+                    response.statusCode(), detail.isEmpty() ? "" : ": " + detail);
         }
+    }
+
+    private static HttpRequest buildMessageRequest(DiscordAlertConfig cfg, String channelId, String jsonBody) {
+        if (cfg.mode() == DeliveryMode.WEBHOOK) {
+            return HttpRequest.newBuilder(URI.create(cfg.webhookUrl()))
+                    .timeout(Duration.ofSeconds(6))
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "Gatekeep/1.0")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                    .build();
+        }
+        return HttpRequest.newBuilder(URI.create(cfg.apiBaseUrl() + "/channels/" + channelId + "/messages"))
+                .timeout(Duration.ofSeconds(6))
+                .header("Authorization", "Bot " + cfg.botToken())
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "Gatekeep (https://github.com/gatekeep/gatekeep, 1.0)")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                .build();
+    }
+
+    private static JsonObject buildTestEmbedPayload(DiscordAlertConfig cfg) {
+        JsonObject embed = new JsonObject();
+        embed.addProperty("title", "Gatekeep Discord Alerts Connected");
+        embed.addProperty("description", "Test alert from **" + cfg.serverName() + "**. Blocked connections will appear here.");
+        embed.addProperty("color", 0x2ECC71);
+        embed.addProperty("timestamp", Instant.now().toString());
+        JsonObject footer = new JsonObject();
+        footer.addProperty("text", "Gatekeep • " + cfg.serverName());
+        embed.add("footer", footer);
+        JsonArray embeds = new JsonArray();
+        embeds.add(embed);
+        JsonObject root = new JsonObject();
+        root.add("embeds", embeds);
+        return root;
+    }
+
+    private static String extractDiscordError(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        try {
+            JsonObject obj = JsonParser.parseString(body).getAsJsonObject();
+            String msg = getString(obj, "message");
+            int code = obj.has("code") ? obj.get("code").getAsInt() : 0;
+            if (!msg.isEmpty()) {
+                return code != 0 ? msg + " (code " + code + ")" : msg;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
     }
 
     static JsonObject buildEmbedPayload(DiscordAlertConfig cfg, AlertPayload payload) {

@@ -23,7 +23,7 @@ public record DiscordAlertConfig(
     public DiscordAlertConfig {
         Objects.requireNonNull(mode, "mode");
         webhookUrl = sanitize(webhookUrl);
-        botToken = sanitize(botToken);
+        botToken = stripBotPrefix(sanitize(botToken));
         channelId = sanitize(channelId);
         categoryId = sanitize(categoryId);
         privateChannelName = sanitize(privateChannelName).isEmpty() ? "gatekeep-alerts" : sanitize(privateChannelName);
@@ -64,6 +64,13 @@ public record DiscordAlertConfig(
 
     private static String sanitize(String s) {
         return s == null ? "" : s.trim();
+    }
+
+    private static String stripBotPrefix(String token) {
+        if (token.regionMatches(true, 0, "Bot ", 0, 4)) {
+            return token.substring(4).trim();
+        }
+        return token;
     }
 
     private static String stripTrailingSlash(String s) {
