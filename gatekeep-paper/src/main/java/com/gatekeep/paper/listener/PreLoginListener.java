@@ -2,6 +2,7 @@ package com.gatekeep.paper.listener;
 
 import com.gatekeep.core.config.GatekeepConfig;
 import com.gatekeep.core.config.GatekeepConfig.FailMode;
+import com.gatekeep.core.discord.DiscordAlertService;
 import com.gatekeep.core.engine.DetectionEngine;
 import com.gatekeep.core.model.CheckAction;
 import com.gatekeep.core.model.CheckDecision;
@@ -28,17 +29,20 @@ public final class PreLoginListener implements Listener {
     private final Plugin plugin;
     private final DetectionEngine engine;
     private final PlatformAdapter platform;
+    private final DiscordAlertService discordAlertService;
     private final Supplier<LoadedConfig> configSupplier;
 
     public PreLoginListener(
             Plugin plugin,
             DetectionEngine engine,
             PlatformAdapter platform,
+            DiscordAlertService discordAlertService,
             Supplier<LoadedConfig> configSupplier
     ) {
         this.plugin = plugin;
         this.engine = engine;
         this.platform = platform;
+        this.discordAlertService = discordAlertService;
         this.configSupplier = configSupplier;
     }
 
@@ -79,6 +83,8 @@ public final class PreLoginListener implements Listener {
         platform.disallowPreLogin(event, template, event.getName(), decision);
 
         String displayIp = coreCfg.anonymizeIps() ? IpAddressUtil.anonymize(rawIp) : rawIp;
+        discordAlertService.enqueueBlockedAlert(event.getName(), displayIp, decision);
+
         if (loaded.consoleAlerts()) {
             plugin.getLogger().info(String.format(
                     "Blocked %s (%s) [%s] - %s (provider=%s, %dms)",

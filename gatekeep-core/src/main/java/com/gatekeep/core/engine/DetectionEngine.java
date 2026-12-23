@@ -4,6 +4,7 @@ import com.gatekeep.core.cache.InMemoryIpCache;
 import com.gatekeep.core.config.GatekeepConfig;
 import com.gatekeep.core.config.GatekeepConfig.DetectionStrategy;
 import com.gatekeep.core.config.GatekeepConfig.FailMode;
+import com.gatekeep.core.config.GatekeepConfig.SurgeAction;
 import com.gatekeep.core.model.BlockedConnectionLog;
 import com.gatekeep.core.model.CheckAction;
 import com.gatekeep.core.model.CheckDecision;
@@ -44,6 +45,8 @@ public final class DetectionEngine {
     private final InMemoryIpCache memoryCache;
     private final GatekeepStorage storage;
     private final WhitelistManager whitelistManager;
+    private final IpBlocklistManager ipBlocklistManager;
+    private final AntiBotGuard antiBotGuard;
     private final StatsTracker statsTracker;
     private final Clock clock;
     private final Executor asyncExecutor;
@@ -68,6 +71,8 @@ public final class DetectionEngine {
         this.memoryCache = Objects.requireNonNull(memoryCache, "memoryCache");
         this.storage = Objects.requireNonNull(storage, "storage");
         this.whitelistManager = Objects.requireNonNull(whitelistManager, "whitelistManager");
+        this.ipBlocklistManager = new IpBlocklistManager(config.blockedIps());
+        this.antiBotGuard = new AntiBotGuard(clock);
         this.statsTracker = Objects.requireNonNull(statsTracker, "statsTracker");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.asyncExecutor = Objects.requireNonNull(asyncExecutor, "asyncExecutor");
@@ -79,6 +84,20 @@ public final class DetectionEngine {
         this.memoryCache.reconfigure(newConfig.cacheMaxEntries(), newConfig.cacheDuration());
         this.torExitListProvider.updateSettings(newConfig.torListEnabled(), newConfig.torListUrl());
         this.whitelistManager.reload(newConfig);
+        this.ipBlocklistManager.reload(newConfig.blockedIps());
+    }
+
+    public void clearCaches() {
+        memoryCache.clear();
+        storage.clearIpCache();
+    }
+
+    public AntiBotGuard antiBotGuard() {
+        return antiBotGuard;
+    }
+
+    public IpBlocklistManager ipBlocklistManager() {
+        return ipBlocklistManager;
     }
 
     public List<DetectionProvider> providers() {
@@ -154,7 +173,34 @@ public final class DetectionEngine {
             return CompletableFuture.completedFuture(d);
         }
 
-        // 4. Local Tor exit-node feed (O(1) memory check, avoids unnecessary API calls)
+        // 4. Local IP/CIDR blocklist
+        if (ipBlocklistManager.isBlocked(normalizedIp)) {
+            CheckDecision d = new CheckDecision(false, CheckAction.BLOCK_IP_BLOCKLIST,
+                    "IP matched local blocklist", null, false, elapsedMs(startNanos));
+            if (recordMetrics) {
+                statsTracker.recordDecision(d.action(), false, false);
+                recordAuditLog(request, normalizedIp, d);
+            }
+            return CompletableFuture.completedFuture(d);
+        }
+
+        // 5. Anti-bot velocity & multi-account checks (only for actual login attempts)
+        boolean surgeActive = false;
+        if (recordMetrics) {
+            surgeActive = antiBotGuard.recordConnectionAndCheckSurge(cfg.antiBot());
+            if (!antiBotGuard.checkAndRecordMultiAccount(normalizedIp, request.playerName(), cfg.antiBot())) {
+                CheckDecision d = new CheckDecision(false, CheckAction.BLOCK_MULTI_ACCOUNT,
+                        "Exceeded max accounts per IP (" + cfg.antiBot().maxAccountsPerIp() + ")",
+                        null, false, elapsedMs(startNanos));
+                statsTracker.recordDecision(d.action(), false, false);
+                recordAuditLog(request, normalizedIp, d);
+                return CompletableFuture.completedFuture(d);
+            }
+        }
+        final boolean surgeTightened = surgeActive && cfg.antiBot().surgeAction() == SurgeAction.TIGHTEN_STRICT;
+        final boolean surgeBlockUncached = surgeActive && cfg.antiBot().surgeAction() == SurgeAction.BLOCK_UNCACHED;
+
+        // 6. Local Tor exit-node feed (O(1) memory check, avoids unnecessary API calls)
         if (cfg.detectTor() && torExitListProvider.isTorExitNode(normalizedIp)) {
             NetworkClassification torClass = NetworkClassification.builder(normalizedIp, "tor-exit-list")
                     .tor(true)
@@ -162,7 +208,7 @@ public final class DetectionEngine {
                     .classifiedAt(clock.instant())
                     .build();
             CheckDecision d = PolicyEvaluator.evaluateClassification(
-                    torClass, cfg, whitelistManager, true, elapsedMs(startNanos));
+                    torClass, cfg, whitelistManager, true, elapsedMs(startNanos), surgeTightened);
             if (recordMetrics) {
                 statsTracker.recordDecision(d.action(), true, false);
                 recordAuditLog(request, normalizedIp, d);
@@ -170,11 +216,11 @@ public final class DetectionEngine {
             return CompletableFuture.completedFuture(d);
         }
 
-        // 5. L1 in-memory cache check
+        // 7. L1 in-memory cache check
         Optional<NetworkClassification> l1Hit = memoryCache.get(normalizedIp);
         if (l1Hit.isPresent()) {
             CheckDecision d = PolicyEvaluator.evaluateClassification(
-                    l1Hit.get(), cfg, whitelistManager, true, elapsedMs(startNanos));
+                    l1Hit.get(), cfg, whitelistManager, true, elapsedMs(startNanos), surgeTightened);
             if (recordMetrics) {
                 statsTracker.recordDecision(d.action(), true, false);
                 recordAuditLog(request, normalizedIp, d);
@@ -182,18 +228,29 @@ public final class DetectionEngine {
             return CompletableFuture.completedFuture(d);
         }
 
-        // 6. L2 SQLite cache + single-flight async external lookup
+        // 8. L2 SQLite cache + single-flight async external lookup
         return CompletableFuture.supplyAsync(() -> checkL2Cache(normalizedIp, cfg), asyncExecutor)
                 .thenCompose(l2Hit -> {
                     if (l2Hit.isPresent()) {
                         memoryCache.put(l2Hit.get());
                         CheckDecision d = PolicyEvaluator.evaluateClassification(
-                                l2Hit.get(), cfg, whitelistManager, true, elapsedMs(startNanos));
+                                l2Hit.get(), cfg, whitelistManager, true, elapsedMs(startNanos), surgeTightened);
                         if (recordMetrics) {
                             statsTracker.recordDecision(d.action(), true, false);
                             recordAuditLog(request, normalizedIp, d);
                         }
                         return CompletableFuture.completedFuture(d);
+                    }
+
+                    if (surgeBlockUncached) {
+                        CheckDecision surgeDecision = new CheckDecision(false, CheckAction.BLOCK_BOT_SURGE,
+                                "Uncached connection rejected during active bot surge",
+                                null, false, elapsedMs(startNanos));
+                        if (recordMetrics) {
+                            statsTracker.recordDecision(surgeDecision.action(), false, true);
+                            recordAuditLog(request, normalizedIp, surgeDecision);
+                        }
+                        return CompletableFuture.completedFuture(surgeDecision);
                     }
 
                     return lookupWithCoalescing(normalizedIp, cfg)
@@ -203,7 +260,11 @@ public final class DetectionEngine {
                                     NetworkClassification classified = optClass.get();
                                     cacheClassification(classified, cfg);
                                     decision = PolicyEvaluator.evaluateClassification(
-                                            classified, cfg, whitelistManager, false, elapsedMs(startNanos));
+                                            classified, cfg, whitelistManager, false, elapsedMs(startNanos), surgeTightened);
+                                } else if (surgeTightened) {
+                                    decision = new CheckDecision(false, CheckAction.BLOCK_BOT_SURGE,
+                                            "Provider outage during active bot surge",
+                                            null, false, elapsedMs(startNanos));
                                 } else {
                                     decision = handleOutageFallback(cfg,
                                             "All detection providers unavailable or failed", elapsedMs(startNanos));

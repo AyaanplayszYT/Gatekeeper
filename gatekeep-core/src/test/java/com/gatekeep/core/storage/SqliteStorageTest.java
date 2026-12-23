@@ -56,6 +56,9 @@ class SqliteStorageTest {
             assertEquals("Bot1", logs.getFirst().playerName());
             assertEquals(CheckAction.BLOCK_VPN, logs.getFirst().action());
 
+            assertEquals(1, storage.getLogsForPlayer("bot1", 10).size());
+            assertTrue(storage.getLogsForPlayer("OtherPlayer", 10).isEmpty());
+
             DetectionStatsSnapshot stats = new DetectionStatsSnapshot(100, 90, 10, 5, 2, 1, 2, 0, 80, 20, 1);
             storage.saveStats(stats);
         }

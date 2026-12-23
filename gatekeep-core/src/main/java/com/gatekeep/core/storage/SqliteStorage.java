@@ -388,15 +388,42 @@ public final class SqliteStorage implements GatekeepStorage {
 
     @Override
     public List<BlockedConnectionLog> getRecentLogs(int limit) {
-        lock.lock();
-        try (PreparedStatement ps = requireConnection().prepareStatement("""
+        return queryLogs("""
                 SELECT id, player_name, player_uuid, ip_address, action, allowed,
                        reason, provider, classification_summary, created_at
                 FROM gatekeep_check_logs
                 ORDER BY id DESC
                 LIMIT ?
-                """)) {
-            ps.setInt(1, Math.max(1, limit));
+                """, ps -> ps.setInt(1, Math.max(1, limit)));
+    }
+
+    @Override
+    public List<BlockedConnectionLog> getLogsForPlayer(String playerName, int limit) {
+        if (playerName == null || playerName.isBlank()) {
+            return List.of();
+        }
+        return queryLogs("""
+                SELECT id, player_name, player_uuid, ip_address, action, allowed,
+                       reason, provider, classification_summary, created_at
+                FROM gatekeep_check_logs
+                WHERE LOWER(player_name) = LOWER(?)
+                ORDER BY id DESC
+                LIMIT ?
+                """, ps -> {
+            ps.setString(1, playerName.trim());
+            ps.setInt(2, Math.max(1, limit));
+        });
+    }
+
+    @FunctionalInterface
+    private interface StatementBinder {
+        void bind(PreparedStatement ps) throws SQLException;
+    }
+
+    private List<BlockedConnectionLog> queryLogs(String sql, StatementBinder binder) {
+        lock.lock();
+        try (PreparedStatement ps = requireConnection().prepareStatement(sql)) {
+            binder.bind(ps);
             try (ResultSet rs = ps.executeQuery()) {
                 List<BlockedConnectionLog> logs = new ArrayList<>();
                 while (rs.next()) {
@@ -416,7 +443,7 @@ public final class SqliteStorage implements GatekeepStorage {
                 return logs;
             }
         } catch (SQLException e) {
-            throw new IllegalStateException("Failed to query recent connection logs", e);
+            throw new IllegalStateException("Failed to query connection logs", e);
         } finally {
             lock.unlock();
         }

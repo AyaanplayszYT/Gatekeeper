@@ -18,6 +18,8 @@ permissions:
       gatekeep.command.stats: true
       gatekeep.command.whitelist: true
       gatekeep.command.info: true
+      gatekeep.command.logs: true
+      gatekeep.command.cache: true
       gatekeep.notify: true
   gatekeep.notify:
     description: Receive live alerts when Gatekeep blocks a connection.
@@ -36,4 +38,10 @@ permissions:
     default: op
   gatekeep.command.info:
     description: Allows viewing Gatekeep plugin status and configuration summary.
+    default: op
+  gatekeep.command.logs:
+    description: Allows viewing recent Gatekeep check logs and player history.
+    default: op
+  gatekeep.command.cache:
+    description: Allows inspecting and clearing Gatekeep IP caches.
     default: op

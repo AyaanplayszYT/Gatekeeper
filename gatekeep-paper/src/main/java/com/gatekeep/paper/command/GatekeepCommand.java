@@ -2,6 +2,7 @@ package com.gatekeep.paper.command;
 
 import com.gatekeep.core.model.WhitelistEntry;
 import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -49,6 +50,46 @@ public final class GatekeepCommand {
                             handler.executeReload(ctx.getSource().getSender());
                             return Command.SINGLE_SUCCESS;
                         }))
+                .then(Commands.literal("logs")
+                        .requires(src -> src.getSender().hasPermission("gatekeep.command.logs"))
+                        .executes(ctx -> {
+                            handler.executeLogs(ctx.getSource().getSender(), 10);
+                            return Command.SINGLE_SUCCESS;
+                        })
+                        .then(Commands.argument("limit", IntegerArgumentType.integer(1, 50))
+                                .executes(ctx -> {
+                                    handler.executeLogs(ctx.getSource().getSender(),
+                                            IntegerArgumentType.getInteger(ctx, "limit"));
+                                    return Command.SINGLE_SUCCESS;
+                                })))
+                .then(Commands.literal("history")
+                        .requires(src -> src.getSender().hasPermission("gatekeep.command.logs"))
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    for (Player p : Bukkit.getOnlinePlayers()) {
+                                        builder.suggest(p.getName());
+                                    }
+                                    return builder.buildFuture();
+                                })
+                                .executes(ctx -> {
+                                    handler.executeHistory(ctx.getSource().getSender(),
+                                            StringArgumentType.getString(ctx, "player"), 10);
+                                    return Command.SINGLE_SUCCESS;
+                                })))
+                .then(Commands.literal("cache")
+                        .requires(src -> src.getSender().hasPermission("gatekeep.command.cache"))
+                        .executes(ctx -> {
+                            handler.executeCacheStatus(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        })
+                        .then(Commands.literal("status").executes(ctx -> {
+                            handler.executeCacheStatus(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        }))
+                        .then(Commands.literal("clear").executes(ctx -> {
+                            handler.executeCacheClear(ctx.getSource().getSender());
+                            return Command.SINGLE_SUCCESS;
+                        })))
                 .then(Commands.literal("check")
                         .requires(src -> src.getSender().hasPermission("gatekeep.command.check"))
                         .then(Commands.argument("target", StringArgumentType.word())

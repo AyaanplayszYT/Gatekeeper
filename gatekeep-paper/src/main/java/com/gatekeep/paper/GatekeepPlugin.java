@@ -2,6 +2,7 @@ package com.gatekeep.paper;
 
 import com.gatekeep.core.cache.InMemoryIpCache;
 import com.gatekeep.core.config.GatekeepConfig;
+import com.gatekeep.core.discord.DiscordAlertService;
 import com.gatekeep.core.engine.DetectionEngine;
 import com.gatekeep.core.engine.StatsTracker;
 import com.gatekeep.core.engine.WhitelistManager;
@@ -18,8 +19,11 @@ import com.gatekeep.paper.config.PaperConfigLoader;
 import com.gatekeep.paper.config.PaperConfigLoader.LoadedConfig;
 import com.gatekeep.paper.listener.PreLoginListener;
 import com.gatekeep.paper.platform.PlatformAdapter;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.io.File;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -50,6 +54,7 @@ public final class GatekeepPlugin extends JavaPlugin {
     private WhitelistManager whitelistManager;
     private StatsTracker statsTracker;
     private TorExitListProvider torExitListProvider;
+    private DiscordAlertService discordAlertService;
     private DetectionEngine detectionEngine;
     private ScheduledFuture<?> torRefreshTask;
 
@@ -58,7 +63,8 @@ public final class GatekeepPlugin extends JavaPlugin {
         long bootStartNanos = System.nanoTime();
 
         saveDefaultConfig();
-        LoadedConfig initialConfig = PaperConfigLoader.load(getConfig());
+        saveDefaultSecretsFile();
+        LoadedConfig initialConfig = PaperConfigLoader.load(getConfig(), loadSecretsConfig());
         currentConfig.set(initialConfig);
         GatekeepConfig coreCfg = initialConfig.coreConfig();
 
@@ -94,6 +100,9 @@ public final class GatekeepPlugin extends JavaPlugin {
                 Math.max(5000, coreCfg.connectionTimeoutMs())
         );
 
+        this.discordAlertService = new DiscordAlertService(httpClient, this::persistResolvedDiscordChannelId);
+        this.discordAlertService.configureAndInitialize(initialConfig.discordConfig());
+
         List<DetectionProvider> providers = buildProviders(coreCfg, clock);
         this.detectionEngine = new DetectionEngine(
                 coreCfg,
@@ -108,12 +117,12 @@ public final class GatekeepPlugin extends JavaPlugin {
         );
 
         getServer().getPluginManager().registerEvents(
-                new PreLoginListener(this, detectionEngine, platform, currentConfig::get),
+                new PreLoginListener(this, detectionEngine, platform, discordAlertService, currentConfig::get),
                 this
         );
 
         GatekeepCommandHandler commandHandler = new GatekeepCommandHandler(
-                this, detectionEngine, whitelistManager, statsTracker, torExitListProvider);
+                this, detectionEngine, whitelistManager, statsTracker, torExitListProvider, storage);
         platform.registerCommand(this, commandHandler);
 
         scheduleMaintenance(coreCfg);
@@ -136,6 +145,9 @@ public final class GatekeepPlugin extends JavaPlugin {
         if (maintenanceScheduler != null) {
             maintenanceScheduler.shutdownNow();
         }
+        if (discordAlertService != null) {
+            discordAlertService.close();
+        }
         if (statsTracker != null && storage != null) {
             try {
                 statsTracker.flushTo(storage);
@@ -157,12 +169,14 @@ public final class GatekeepPlugin extends JavaPlugin {
 
     public synchronized void reloadGatekeep() {
         reloadConfig();
-        LoadedConfig reloaded = PaperConfigLoader.load(getConfig());
+        saveDefaultSecretsFile();
+        LoadedConfig reloaded = PaperConfigLoader.load(getConfig(), loadSecretsConfig());
         currentConfig.set(reloaded);
         GatekeepConfig coreCfg = reloaded.coreConfig();
 
         List<DetectionProvider> providers = buildProviders(coreCfg, Clock.systemUTC());
         detectionEngine.reload(coreCfg, providers);
+        discordAlertService.configureAndInitialize(reloaded.discordConfig());
         rescheduleTorTask(coreCfg);
 
         if (coreCfg.torListEnabled()) {
@@ -184,6 +198,37 @@ public final class GatekeepPlugin extends JavaPlugin {
 
     public ExecutorService asyncExecutor() {
         return asyncExecutor;
+    }
+
+    private void saveDefaultSecretsFile() {
+        File secretsFile = new File(getDataFolder(), "secrets.yml");
+        if (!secretsFile.exists()) {
+            saveResource("secrets.yml", false);
+        }
+    }
+
+    private YamlConfiguration loadSecretsConfig() {
+        File secretsFile = new File(getDataFolder(), "secrets.yml");
+        if (!secretsFile.exists()) {
+            return new YamlConfiguration();
+        }
+        return YamlConfiguration.loadConfiguration(secretsFile);
+    }
+
+    private synchronized void persistResolvedDiscordChannelId(String channelId) {
+        if (channelId == null || channelId.isBlank()) {
+            return;
+        }
+        File secretsFile = new File(getDataFolder(), "secrets.yml");
+        YamlConfiguration secrets = secretsFile.exists()
+                ? YamlConfiguration.loadConfiguration(secretsFile)
+                : new YamlConfiguration();
+        secrets.set("discord.channel-id", channelId);
+        try {
+            secrets.save(secretsFile);
+        } catch (IOException e) {
+            getLogger().warning("Could not save auto-created Discord channel-id to secrets.yml: " + e.getMessage());
+        }
     }
 
     private List<DetectionProvider> buildProviders(GatekeepConfig cfg, Clock clock) {
@@ -208,6 +253,8 @@ public final class GatekeepPlugin extends JavaPlugin {
                 if (loaded != null) {
                     Instant cutoff = now.minus(loaded.coreConfig().logRetentionDays(), ChronoUnit.DAYS);
                     storage.purgeOldLogs(cutoff);
+                    detectionEngine.antiBotGuard().pruneExpired(
+                            now.minus(loaded.coreConfig().antiBot().accountWindowMinutes(), ChronoUnit.MINUTES));
                 }
             } catch (Exception e) {
                 getLogger().warning("Maintenance task error: " + e.getMessage());

@@ -36,6 +36,8 @@ public interface GatekeepStorage extends AutoCloseable {
 
     List<BlockedConnectionLog> getRecentLogs(int limit);
 
+    List<BlockedConnectionLog> getLogsForPlayer(String playerName, int limit);
+
     DetectionStatsSnapshot loadStats();
 
     void saveStats(DetectionStatsSnapshot snapshot);

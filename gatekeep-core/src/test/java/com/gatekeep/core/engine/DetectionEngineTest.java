@@ -2,9 +2,12 @@ package com.gatekeep.core.engine;
 
 import com.gatekeep.core.cache.InMemoryIpCache;
 import com.gatekeep.core.config.GatekeepConfig;
+import com.gatekeep.core.config.GatekeepConfig.AntiBotSettings;
 import com.gatekeep.core.config.GatekeepConfig.DetectionStrategy;
 import com.gatekeep.core.config.GatekeepConfig.FailMode;
+import com.gatekeep.core.config.GatekeepConfig.GeoMode;
 import com.gatekeep.core.config.GatekeepConfig.Strictness;
+import com.gatekeep.core.config.GatekeepConfig.SurgeAction;
 import com.gatekeep.core.model.CheckAction;
 import com.gatekeep.core.model.CheckDecision;
 import com.gatekeep.core.model.CheckRequest;
@@ -253,5 +256,69 @@ class DetectionEngineTest {
         var logs = storage.getRecentLogs(5);
         assertEquals(1, logs.size());
         assertEquals("198.51.100.0", logs.getFirst().ipAddress());
+    }
+
+    @Test
+    void enforcesLocalBlocklistGeoIpAndRiskScore() {
+        StubProvider provider = new StubProvider("p", 1, ip ->
+                CompletableFuture.completedFuture(new ProviderResult.Success("p",
+                        NetworkClassification.builder(ip, "p")
+                                .countryCode("RU")
+                                .riskScore(85)
+                                .build())));
+
+        GatekeepConfig cfg = GatekeepConfig.builder()
+                .blockedIps(Set.of("203.0.113.0/24"))
+                .geoMode(GeoMode.BLOCK_LIST)
+                .geoCountries(Set.of("RU"))
+                .maxRiskScore(75)
+                .build();
+
+        DetectionEngine engine = createEngine(cfg, List.of(provider), emptyTor());
+
+        // Local CIDR blocklist runs before provider
+        CheckDecision cidrBlock = engine.evaluate(new CheckRequest("P1", null, "203.0.113.99"), true).join();
+        assertFalse(cidrBlock.allowed());
+        assertEquals(CheckAction.BLOCK_IP_BLOCKLIST, cidrBlock.action());
+        assertEquals(0, provider.calls.get());
+
+        // GeoIP blocklist
+        CheckDecision geoBlock = engine.evaluate(new CheckRequest("P2", null, "198.51.100.40"), true).join();
+        assertFalse(geoBlock.allowed());
+        assertEquals(CheckAction.BLOCK_GEO, geoBlock.action());
+
+        // Risk score check when country is allowed
+        GatekeepConfig riskOnly = GatekeepConfig.builder().maxRiskScore(80).build();
+        DetectionEngine riskEngine = createEngine(riskOnly, List.of(provider), emptyTor());
+        CheckDecision riskBlock = riskEngine.evaluate(new CheckRequest("P3", null, "198.51.100.41"), true).join();
+        assertFalse(riskBlock.allowed());
+        assertEquals(CheckAction.BLOCK_RISK_SCORE, riskBlock.action());
+    }
+
+    @Test
+    void enforcesMultiAccountAndBotSurgeProtection() {
+        StubProvider cleanProvider = new StubProvider("p", 1, ip ->
+                CompletableFuture.completedFuture(new ProviderResult.Success("p",
+                        NetworkClassification.builder(ip, "p").build())));
+
+        AntiBotSettings antiBot = new AntiBotSettings(
+                true, 2, 15, true, 3, 60, SurgeAction.BLOCK_UNCACHED);
+        GatekeepConfig cfg = GatekeepConfig.builder().antiBot(antiBot).build();
+        DetectionEngine engine = createEngine(cfg, List.of(cleanProvider), emptyTor());
+
+        // First 2 distinct accounts on same IP allowed; 3rd account blocked as multi-account
+        assertTrue(engine.evaluate(new CheckRequest("UserA", null, "198.51.100.50"), true).join().allowed());
+        assertTrue(engine.evaluate(new CheckRequest("UserB", null, "198.51.100.50"), true).join().allowed());
+        // Existing account UserA still allowed
+        assertTrue(engine.evaluate(new CheckRequest("UserA", null, "198.51.100.50"), true).join().allowed());
+
+        CheckDecision thirdAccount = engine.evaluate(new CheckRequest("UserC", null, "198.51.100.50"), true).join();
+        assertFalse(thirdAccount.allowed());
+        assertEquals(CheckAction.BLOCK_MULTI_ACCOUNT, thirdAccount.action());
+
+        // Trigger surge (threshold = 3 connections/sec, already >= 3 above); uncached new IP blocked immediately
+        CheckDecision surgeBlocked = engine.evaluate(new CheckRequest("BotFlood", null, "198.51.100.51"), true).join();
+        assertFalse(surgeBlocked.allowed());
+        assertEquals(CheckAction.BLOCK_BOT_SURGE, surgeBlocked.action());
     }
 }

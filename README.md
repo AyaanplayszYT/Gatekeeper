@@ -1,6 +1,6 @@
 <div align="center">
 
-# Gatekeep
+<img src="assets/gatekeeper.png" alt="Gatekeep" width="540" />
 
 **Lightweight, asynchronous VPN, Proxy, Tor, and Datacenter protection for Minecraft Java servers.**
 
@@ -49,8 +49,11 @@ Gatekeep blocks unwanted connections from commercial VPNs, proxies, Tor exit nod
 - **Circuit-Breaker Cooldowns** — Automatically backs off on HTTP `429` (`Retry-After`) or consecutive errors and fails over to backup providers.
 - **Configurable Strategies & Fallbacks** — Choose `FIRST_AVAILABLE` (low latency/quota) or `AGGREGATE` (multi-provider merge), plus `FAIL_OPEN` or `FAIL_CLOSED` during total API outages.
 
-### Fair Overrides, Audit Logging & Statistics
+### Fair Overrides, Anti-Bot, Discord Alerts & Audit Logs
 - **Strictness Levels** — `LENIENT`, `BALANCED` (default), or `STRICT`.
+- **GeoIP & Risk Score Filtering** — Allow or block countries (`geo.mode`: `ALLOW_LIST` / `BLOCK_LIST`), block local IP/CIDR lists (`blocklist.ips`), and enforce optional provider `max-risk-score` thresholds.
+- **Anti-Bot & Multi-Account Shield** — Limit distinct accounts per IP in a sliding window and automatically tighten enforcement during connection surges.
+- **REST-Only Discord Alerts & Private Channel Auto-Setup** — Reuses your existing Discord bot token safely (no Gateway/WebSocket conflict) or uses a Webhook URL. Put `bot-token`, `category-id`, and API keys in `plugins/Gatekeep/secrets.yml`, and Gatekeep automatically creates a private `#gatekeep-alerts` channel inside your category.
 - **Legitimate Player Safeguards** — `allow-mobile-networks`, `allow-mixed-residential`, `ignore-uncertain`, `trusted-asns`, and `trusted-isp-keywords` (e.g., Starlink, mobile CGNAT).
 - **Custom Kick Messages** — MiniMessage tags and legacy `&` color codes with `{player}`, `{reason}`, `{action}`, `{provider}`, `{asn}`, and `{isp}` placeholders.
 - **SQLite Audit Logs & Metrics** — Tracks checks, allow/block counts, block reasons, cache hit rate, and API errors, with optional IP anonymization (`/24` IPv4, `/48` IPv6) and log retention pruning.
@@ -93,8 +96,8 @@ On startup, `GatekeepBootloader` prints the `gatekeeper.txt` ASCII banner (toggl
 
 1. Download `Gatekeep-1.0.0.jar` from Releases or [build from source](#building-from-source).
 2. Place the JAR into your server's `plugins/` directory.
-3. Start the server to generate `plugins/Gatekeep/config.yml` and `plugins/Gatekeep/gatekeep.db`.
-4. *(Optional)* Add provider API keys, trusted ASNs, or custom kick messages in `config.yml`, then run `/gatekeep reload`.
+3. Start the server to generate `plugins/Gatekeep/config.yml`, `plugins/Gatekeep/secrets.yml`, and `plugins/Gatekeep/gatekeep.db`.
+4. *(Optional)* Add provider API keys or your Discord `bot-token` + `category-id` in `plugins/Gatekeep/secrets.yml`, adjust rules in `config.yml`, and run `/gatekeep reload`.
 
 ---
 
@@ -106,10 +109,13 @@ Primary command: `/gatekeep` (alias: `/gk`)
 | --- | --- | --- |
 | `/gatekeep check <player\|ip>` | Inspect an online player's or IP's network classification | `gatekeep.command.check` |
 | `/gatekeep stats` | View total checks, blocks by category, cache hit rate, and API errors | `gatekeep.command.stats` |
+| `/gatekeep logs [limit]` | View recent connection check logs stored in SQLite | `gatekeep.command.logs` |
+| `/gatekeep history <player>` | View check/block history for a specific player | `gatekeep.command.logs` |
 | `/gatekeep whitelist [target] [reason]` | List entries or trust a player, UUID, IP, CIDR, or ASN | `gatekeep.command.whitelist` |
 | `/gatekeep unwhitelist <target>` | Remove a persistent entry from the SQLite whitelist | `gatekeep.command.whitelist` |
-| `/gatekeep reload` | Reload `config.yml`, provider settings, and whitelists | `gatekeep.command.reload` |
-| `/gatekeep info` | Display platform, active providers, Tor feed size, and cache metrics | `gatekeep.command.info` |
+| `/gatekeep cache <status\|clear>` | Inspect or clear L1 memory and L2 SQLite IP caches | `gatekeep.command.cache` |
+| `/gatekeep reload` | Reload `config.yml`, `secrets.yml`, providers, and whitelists | `gatekeep.command.reload` |
+| `/gatekeep info` | Display platform, active providers, Tor feed size, Discord & cache status | `gatekeep.command.info` |
 
 **Additional Permissions:**
 - `gatekeep.admin` — Grants all `gatekeep.command.*` permissions and `gatekeep.notify` (default: `op`).

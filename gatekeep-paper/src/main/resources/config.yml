@@ -42,6 +42,31 @@ detection:
   # Maximum time (milliseconds) to wait for an external provider HTTP request.
   connection-timeout-ms: 3000
 
+  # Optional provider risk score threshold (0-100, e.g. 75). Set to -1 to disable.
+  max-risk-score: -1
+
+geo:
+  # Country-based GeoIP filtering (uses country codes returned by providers):
+  #   DISABLED   - No country filtering.
+  #   BLOCK_LIST - Block connections from countries listed below.
+  #   ALLOW_LIST - Only allow connections from countries listed below.
+  mode: DISABLED
+  countries: []
+
+anti-bot:
+  # Limit distinct player usernames joining from the same IP within a time window.
+  multi-account-enabled: false
+  max-accounts-per-ip: 3
+  account-window-minutes: 15
+
+  # Automatically tighten protection when login rate spikes above threshold.
+  surge-protection-enabled: false
+  surge-max-connections-per-second: 15
+  surge-duration-seconds: 60
+  # TIGHTEN_STRICT (switches strictness to STRICT + fail-closed during surge)
+  # or BLOCK_UNCACHED (immediately rejects uncached new IPs during surge)
+  surge-action: TIGHTEN_STRICT
+
 cache:
   # How long IP classifications remain cached (minutes). Set to 0 to disable caching.
   duration-minutes: 360
@@ -58,6 +83,7 @@ tor-exit-list:
   refresh-minutes: 60
 
 providers:
+  # Note: You can keep API keys in plugins/Gatekeep/secrets.yml instead of this file.
   # proxycheck.io (Free tier works without an API key; key increases daily quota)
   proxycheck:
     enabled: true
@@ -109,6 +135,10 @@ overrides:
   # ASNs to always block regardless of provider classification.
   blocked-asns: []
 
+blocklist:
+  # Local IPv4/IPv6 addresses or CIDR ranges to always block immediately (0 API calls).
+  ips: []
+
 whitelist:
   # Static trusted player usernames (case-insensitive; works in both online and offline mode).
   players: []
@@ -116,6 +146,26 @@ whitelist:
   uuids: []
   # Static trusted IPv4/IPv6 addresses or CIDR ranges (e.g. "203.0.113.5", "198.51.100.0/24", "2001:db8::/32").
   ips: []
+
+discord:
+  # Send blocked connection alerts to Discord via REST API (safe to share bot token with crosschat bots).
+  enabled: false
+  # BOT_TOKEN (recommended for reusing your bot + private category channel) or WEBHOOK
+  mode: BOT_TOKEN
+  # Name for the private alerts channel auto-created under secrets.yml discord.category-id
+  private-channel-name: "gatekeep-alerts"
+  auto-create-private-channel: true
+  # Minimum seconds between Discord alerts (prevents rate-limit spam during floods).
+  min-interval-seconds: 2
+  # Label shown in the embed footer.
+  server-name: "Minecraft Server"
+  # You can also set bot-token, category-id, channel-id, allowed-role-ids, or webhook-url
+  # in plugins/Gatekeep/secrets.yml (recommended) or here.
+  bot-token: ""
+  category-id: ""
+  channel-id: ""
+  allowed-role-ids: []
+  webhook-url: ""
 
 logging:
   # Record blocked connection attempts in SQLite.
@@ -126,7 +176,7 @@ logging:
   console-alerts: true
   # Notify online staff with permission 'gatekeep.notify' when a connection is blocked.
   notify-staff: true
-  # Mask IP addresses (/24 for IPv4, /48 for IPv6) in stored logs and console alerts.
+  # Mask IP addresses (/24 for IPv4, /48 for IPv6) in stored logs, console, and Discord alerts.
   anonymize-ips: false
   # Automatically prune audit logs older than this many days.
   retention-days: 30
@@ -140,4 +190,9 @@ messages:
     tor: "<red><bold>Tor Connection Blocked</bold><newline><gray>Connections from Tor exit nodes are not permitted on this server."
     datacenter: "<red><bold>Hosting Network Blocked</bold><newline><gray>Connections from datacenter or hosting IPs are restricted.<newline><dark_gray>Contact staff if you are on a legitimate ISP or mobile network."
     asn: "<red><bold>Network Restricted</bold><newline><gray>Your network provider ({asn}) is restricted on this server."
+    geo: "<red><bold>Region Restricted</bold><newline><gray>Connections from your region are not permitted on this server."
+    risk-score: "<red><bold>Connection Blocked</bold><newline><gray>Your network triggered Gatekeep's risk threshold.<newline><dark_gray>Contact staff if you believe this is an error."
+    multi-account: "<red><bold>Too Many Accounts</bold><newline><gray>Too many distinct accounts have connected from your IP recently.<newline><dark_gray>Please wait before trying again."
+    bot-surge: "<red><bold>Protection Active</bold><newline><gray>The server is currently under elevated anti-bot protection.<newline><dark_gray>Please try reconnecting in a minute."
+    blocklist: "<red><bold>IP Blocked</bold><newline><gray>Your IP address is restricted on this server."
     fail-closed: "<red><bold>Verification Unavailable</bold><newline><gray>Unable to verify your network at this time. Please try again shortly."

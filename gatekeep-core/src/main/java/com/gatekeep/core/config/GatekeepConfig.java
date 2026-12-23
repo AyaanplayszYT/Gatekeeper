@@ -2,8 +2,10 @@ package com.gatekeep.core.config;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Immutable configuration model for the Gatekeep core detection engine.
@@ -18,6 +20,9 @@ public record GatekeepConfig(
         FailMode failMode,
         DetectionStrategy strategy,
         int connectionTimeoutMs,
+        int maxRiskScore,
+        GeoMode geoMode,
+        Set<String> geoCountries,
         int cacheDurationMinutes,
         int cacheMaxEntries,
         boolean persistCacheToSqlite,
@@ -34,6 +39,8 @@ public record GatekeepConfig(
         Set<String> trustedAsns,
         List<String> trustedIspKeywords,
         Set<String> blockedAsns,
+        Set<String> blockedIps,
+        AntiBotSettings antiBot,
         Set<String> whitelistedPlayers,
         Set<String> whitelistedUuids,
         Set<String> whitelistedIps,
@@ -46,18 +53,27 @@ public record GatekeepConfig(
         Objects.requireNonNull(strictness, "strictness");
         Objects.requireNonNull(failMode, "failMode");
         Objects.requireNonNull(strategy, "strategy");
+        Objects.requireNonNull(geoMode, "geoMode");
         Objects.requireNonNull(torListUrl, "torListUrl");
         Objects.requireNonNull(proxyCheck, "proxyCheck");
         Objects.requireNonNull(ipApi, "ipApi");
         Objects.requireNonNull(ipHub, "ipHub");
         Objects.requireNonNull(vpnApiIo, "vpnApiIo");
+        Objects.requireNonNull(antiBot, "antiBot");
+        geoCountries = geoCountries.stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
         trustedAsns = Set.copyOf(trustedAsns);
         trustedIspKeywords = List.copyOf(trustedIspKeywords);
         blockedAsns = Set.copyOf(blockedAsns);
+        blockedIps = Set.copyOf(blockedIps);
         whitelistedPlayers = Set.copyOf(whitelistedPlayers);
         whitelistedUuids = Set.copyOf(whitelistedUuids);
         whitelistedIps = Set.copyOf(whitelistedIps);
         connectionTimeoutMs = Math.max(250, connectionTimeoutMs);
+        maxRiskScore = maxRiskScore < 0 ? -1 : Math.min(100, maxRiskScore);
         cacheDurationMinutes = Math.max(0, cacheDurationMinutes);
         cacheMaxEntries = Math.max(100, cacheMaxEntries);
         torListRefreshMinutes = Math.max(5, torListRefreshMinutes);
@@ -86,6 +102,39 @@ public record GatekeepConfig(
     public enum DetectionStrategy {
         FIRST_AVAILABLE,
         AGGREGATE
+    }
+
+    public enum GeoMode {
+        DISABLED,
+        ALLOW_LIST,
+        BLOCK_LIST
+    }
+
+    public enum SurgeAction {
+        TIGHTEN_STRICT,
+        BLOCK_UNCACHED
+    }
+
+    public record AntiBotSettings(
+            boolean multiAccountEnabled,
+            int maxAccountsPerIp,
+            int accountWindowMinutes,
+            boolean surgeProtectionEnabled,
+            int surgeMaxConnectionsPerSecond,
+            int surgeDurationSeconds,
+            SurgeAction surgeAction
+    ) {
+        public AntiBotSettings {
+            Objects.requireNonNull(surgeAction, "surgeAction");
+            maxAccountsPerIp = Math.max(1, maxAccountsPerIp);
+            accountWindowMinutes = Math.max(1, accountWindowMinutes);
+            surgeMaxConnectionsPerSecond = Math.max(2, surgeMaxConnectionsPerSecond);
+            surgeDurationSeconds = Math.max(5, surgeDurationSeconds);
+        }
+
+        public static AntiBotSettings disabled() {
+            return new AntiBotSettings(false, 3, 15, false, 15, 60, SurgeAction.TIGHTEN_STRICT);
+        }
     }
 
     public record ProviderSettings(
@@ -120,6 +169,9 @@ public record GatekeepConfig(
         private FailMode failMode = FailMode.FAIL_OPEN;
         private DetectionStrategy strategy = DetectionStrategy.FIRST_AVAILABLE;
         private int connectionTimeoutMs = 3000;
+        private int maxRiskScore = -1;
+        private GeoMode geoMode = GeoMode.DISABLED;
+        private Set<String> geoCountries = Set.of();
         private int cacheDurationMinutes = 360;
         private int cacheMaxEntries = 10_000;
         private boolean persistCacheToSqlite = true;
@@ -136,6 +188,8 @@ public record GatekeepConfig(
         private Set<String> trustedAsns = Set.of();
         private List<String> trustedIspKeywords = List.of();
         private Set<String> blockedAsns = Set.of();
+        private Set<String> blockedIps = Set.of();
+        private AntiBotSettings antiBot = AntiBotSettings.disabled();
         private Set<String> whitelistedPlayers = Set.of();
         private Set<String> whitelistedUuids = Set.of();
         private Set<String> whitelistedIps = Set.of();
@@ -153,6 +207,9 @@ public record GatekeepConfig(
         public Builder failMode(FailMode failMode) { this.failMode = failMode; return this; }
         public Builder strategy(DetectionStrategy strategy) { this.strategy = strategy; return this; }
         public Builder connectionTimeoutMs(int connectionTimeoutMs) { this.connectionTimeoutMs = connectionTimeoutMs; return this; }
+        public Builder maxRiskScore(int maxRiskScore) { this.maxRiskScore = maxRiskScore; return this; }
+        public Builder geoMode(GeoMode geoMode) { this.geoMode = geoMode; return this; }
+        public Builder geoCountries(Set<String> geoCountries) { this.geoCountries = geoCountries; return this; }
         public Builder cacheDurationMinutes(int cacheDurationMinutes) { this.cacheDurationMinutes = cacheDurationMinutes; return this; }
         public Builder cacheMaxEntries(int cacheMaxEntries) { this.cacheMaxEntries = cacheMaxEntries; return this; }
         public Builder persistCacheToSqlite(boolean persistCacheToSqlite) { this.persistCacheToSqlite = persistCacheToSqlite; return this; }
@@ -169,6 +226,8 @@ public record GatekeepConfig(
         public Builder trustedAsns(Set<String> trustedAsns) { this.trustedAsns = trustedAsns; return this; }
         public Builder trustedIspKeywords(List<String> trustedIspKeywords) { this.trustedIspKeywords = trustedIspKeywords; return this; }
         public Builder blockedAsns(Set<String> blockedAsns) { this.blockedAsns = blockedAsns; return this; }
+        public Builder blockedIps(Set<String> blockedIps) { this.blockedIps = blockedIps; return this; }
+        public Builder antiBot(AntiBotSettings antiBot) { this.antiBot = antiBot; return this; }
         public Builder whitelistedPlayers(Set<String> whitelistedPlayers) { this.whitelistedPlayers = whitelistedPlayers; return this; }
         public Builder whitelistedUuids(Set<String> whitelistedUuids) { this.whitelistedUuids = whitelistedUuids; return this; }
         public Builder whitelistedIps(Set<String> whitelistedIps) { this.whitelistedIps = whitelistedIps; return this; }
@@ -180,11 +239,12 @@ public record GatekeepConfig(
         public GatekeepConfig build() {
             return new GatekeepConfig(
                     enabled, detectVpn, detectProxy, detectTor, detectDatacenter,
-                    strictness, failMode, strategy, connectionTimeoutMs, cacheDurationMinutes,
+                    strictness, failMode, strategy, connectionTimeoutMs, maxRiskScore,
+                    geoMode, geoCountries, cacheDurationMinutes,
                     cacheMaxEntries, persistCacheToSqlite, torListEnabled, torListUrl,
                     torListRefreshMinutes, proxyCheck, ipApi, ipHub, vpnApiIo,
                     allowMobileNetworks, allowMixedResidential, ignoreUncertain,
-                    trustedAsns, trustedIspKeywords, blockedAsns,
+                    trustedAsns, trustedIspKeywords, blockedAsns, blockedIps, antiBot,
                     whitelistedPlayers, whitelistedUuids, whitelistedIps,
                     logBlocked, logAllowed, anonymizeIps, logRetentionDays
             );

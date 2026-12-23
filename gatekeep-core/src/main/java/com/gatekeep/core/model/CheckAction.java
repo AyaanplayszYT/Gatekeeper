@@ -20,6 +20,11 @@ public enum CheckAction {
     BLOCK_TOR(false, "Tor exit node detected"),
     BLOCK_DATACENTER(false, "Datacenter or hosting-provider network detected"),
     BLOCK_ASN(false, "Blocked ASN policy match"),
+    BLOCK_IP_BLOCKLIST(false, "Matched local blocked IP/CIDR list"),
+    BLOCK_GEO(false, "Country restricted by GeoIP policy"),
+    BLOCK_RISK_SCORE(false, "Risk score exceeded configured threshold"),
+    BLOCK_MULTI_ACCOUNT(false, "Too many distinct accounts from this IP address"),
+    BLOCK_BOT_SURGE(false, "Connection rejected during active bot surge"),
     BLOCK_FAIL_CLOSED(false, "Blocked due to fail-closed policy during provider outage");
 
     private final boolean allowed;

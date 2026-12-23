@@ -1,6 +1,7 @@
 package com.gatekeep.core.engine;
 
 import com.gatekeep.core.config.GatekeepConfig;
+import com.gatekeep.core.config.GatekeepConfig.GeoMode;
 import com.gatekeep.core.config.GatekeepConfig.Strictness;
 import com.gatekeep.core.model.CheckAction;
 import com.gatekeep.core.model.CheckDecision;
@@ -25,6 +26,17 @@ public final class PolicyEvaluator {
             boolean fromCache,
             long latencyMs
     ) {
+        return evaluateClassification(c, config, whitelistManager, fromCache, latencyMs, false);
+    }
+
+    public static CheckDecision evaluateClassification(
+            NetworkClassification c,
+            GatekeepConfig config,
+            WhitelistManager whitelistManager,
+            boolean fromCache,
+            long latencyMs,
+            boolean surgeTightened
+    ) {
         // 1. Trusted ASN override
         if (c.asn() != null && whitelistManager.isAsnWhitelisted(c.asn())) {
             return decision(CheckAction.ALLOW_WHITELIST_ASN,
@@ -43,20 +55,35 @@ public final class PolicyEvaluator {
                     "Blocked ASN " + c.asn(), c, fromCache, latencyMs);
         }
 
-        // 4. Never punish uncertain classifications when ignoreUncertain is enabled (unless STRICT)
-        Strictness strictness = config.strictness();
+        // 4. GeoIP country allow/block policy
+        if (config.geoMode() != GeoMode.DISABLED) {
+            String cc = c.countryCode() == null ? null : c.countryCode().trim().toUpperCase(Locale.ROOT);
+            if (cc != null && !cc.isEmpty()) {
+                if (config.geoMode() == GeoMode.BLOCK_LIST && config.geoCountries().contains(cc)) {
+                    return decision(CheckAction.BLOCK_GEO,
+                            "Country " + cc + " is restricted by GeoIP blocklist", c, fromCache, latencyMs);
+                }
+                if (config.geoMode() == GeoMode.ALLOW_LIST && !config.geoCountries().contains(cc)) {
+                    return decision(CheckAction.BLOCK_GEO,
+                            "Country " + cc + " is not in GeoIP allowlist", c, fromCache, latencyMs);
+                }
+            }
+        }
+
+        // 5. Never punish uncertain classifications when ignoreUncertain is enabled (unless STRICT)
+        Strictness strictness = surgeTightened ? Strictness.STRICT : config.strictness();
         if (c.uncertain() && config.ignoreUncertain() && strictness != Strictness.STRICT) {
             return decision(CheckAction.ALLOW_UNCERTAIN,
                     "Uncertain classification allowed (" + c.provider() + ")", c, fromCache, latencyMs);
         }
 
-        // 5. Tor exit-node check
+        // 6. Tor exit-node check
         if (config.detectTor() && c.tor()) {
             return decision(CheckAction.BLOCK_TOR,
                     "Tor exit node detected via " + c.provider(), c, fromCache, latencyMs);
         }
 
-        // 6. VPN check
+        // 7. VPN check
         if (config.detectVpn() && c.vpn()) {
             if (strictness == Strictness.LENIENT && (c.confidence() < 0.60 || c.uncertain())) {
                 return decision(CheckAction.ALLOW_UNCERTAIN,
@@ -66,7 +93,7 @@ public final class PolicyEvaluator {
                     "VPN detected via " + c.provider(), c, fromCache, latencyMs);
         }
 
-        // 7. Proxy check
+        // 8. Proxy check
         if (config.detectProxy() && c.proxy()) {
             if (strictness == Strictness.LENIENT && (c.confidence() < 0.60 || c.uncertain())) {
                 return decision(CheckAction.ALLOW_UNCERTAIN,
@@ -76,7 +103,7 @@ public final class PolicyEvaluator {
                     "Proxy detected via " + c.provider(), c, fromCache, latencyMs);
         }
 
-        // 8. Datacenter / Hosting check with mobile & mixed-residential safeguards
+        // 9. Datacenter / Hosting check with mobile & mixed-residential safeguards
         if (config.detectDatacenter() && c.datacenter()) {
             if (c.mobile() && config.allowMobileNetworks()) {
                 return decision(CheckAction.ALLOW_MOBILE_OVERRIDE,
@@ -92,6 +119,13 @@ public final class PolicyEvaluator {
             }
             return decision(CheckAction.BLOCK_DATACENTER,
                     "Datacenter/hosting IP detected via " + c.provider(), c, fromCache, latencyMs);
+        }
+
+        // 10. Optional risk score threshold (e.g. proxycheck risk >= maxRiskScore)
+        if (config.maxRiskScore() >= 0 && c.riskScore() >= config.maxRiskScore()) {
+            return decision(CheckAction.BLOCK_RISK_SCORE,
+                    "Risk score " + c.riskScore() + " >= threshold " + config.maxRiskScore(),
+                    c, fromCache, latencyMs);
         }
 
         return decision(CheckAction.ALLOW_CLEAN,

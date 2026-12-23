@@ -3,6 +3,7 @@ package com.gatekeep.paper.command;
 import com.gatekeep.core.engine.DetectionEngine;
 import com.gatekeep.core.engine.StatsTracker;
 import com.gatekeep.core.engine.WhitelistManager;
+import com.gatekeep.core.model.BlockedConnectionLog;
 import com.gatekeep.core.model.CheckDecision;
 import com.gatekeep.core.model.CheckRequest;
 import com.gatekeep.core.model.DetectionStatsSnapshot;
@@ -10,6 +11,7 @@ import com.gatekeep.core.model.NetworkClassification;
 import com.gatekeep.core.model.WhitelistEntry;
 import com.gatekeep.core.provider.DetectionProvider;
 import com.gatekeep.core.provider.TorExitListProvider;
+import com.gatekeep.core.storage.GatekeepStorage;
 import com.gatekeep.core.util.IpAddressUtil;
 import com.gatekeep.paper.GatekeepPlugin;
 import com.gatekeep.paper.config.PaperConfigLoader.LoadedConfig;
@@ -18,6 +20,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import java.net.InetSocketAddress;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -30,24 +34,30 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class GatekeepCommandHandler {
 
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
+            .withZone(ZoneOffset.UTC);
+
     private final GatekeepPlugin plugin;
     private final DetectionEngine engine;
     private final WhitelistManager whitelistManager;
     private final StatsTracker statsTracker;
     private final TorExitListProvider torExitListProvider;
+    private final GatekeepStorage storage;
 
     public GatekeepCommandHandler(
             GatekeepPlugin plugin,
             DetectionEngine engine,
             WhitelistManager whitelistManager,
             StatsTracker statsTracker,
-            TorExitListProvider torExitListProvider
+            TorExitListProvider torExitListProvider,
+            GatekeepStorage storage
     ) {
         this.plugin = plugin;
         this.engine = engine;
         this.whitelistManager = whitelistManager;
         this.statsTracker = statsTracker;
         this.torExitListProvider = torExitListProvider;
+        this.storage = storage;
     }
 
     public static boolean hasAnyPermission(CommandSender sender) {
@@ -56,7 +66,9 @@ public final class GatekeepCommandHandler {
                 || sender.hasPermission("gatekeep.command.reload")
                 || sender.hasPermission("gatekeep.command.stats")
                 || sender.hasPermission("gatekeep.command.whitelist")
-                || sender.hasPermission("gatekeep.command.info");
+                || sender.hasPermission("gatekeep.command.info")
+                || sender.hasPermission("gatekeep.command.logs")
+                || sender.hasPermission("gatekeep.command.cache");
     }
 
     public boolean handleBukkitCommand(CommandSender sender, String[] args) {
@@ -110,6 +122,33 @@ public final class GatekeepCommandHandler {
                 }
                 executeWhitelistRemove(sender, args[1]);
             }
+            case "logs" -> {
+                if (!checkPerm(sender, "gatekeep.command.logs")) return true;
+                int limit = 10;
+                if (args.length >= 2) {
+                    try {
+                        limit = Math.max(1, Math.min(50, Integer.parseInt(args[1])));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                executeLogs(sender, limit);
+            }
+            case "history" -> {
+                if (!checkPerm(sender, "gatekeep.command.logs")) return true;
+                if (args.length < 2) {
+                    send(sender, prefix() + "<red>Usage: /gatekeep history <player>");
+                    return true;
+                }
+                executeHistory(sender, args[1], 10);
+            }
+            case "cache" -> {
+                if (!checkPerm(sender, "gatekeep.command.cache")) return true;
+                if (args.length >= 2 && "clear".equalsIgnoreCase(args[1])) {
+                    executeCacheClear(sender);
+                } else {
+                    executeCacheStatus(sender);
+                }
+            }
             default -> sendHelp(sender);
         }
         return true;
@@ -128,6 +167,11 @@ public final class GatekeepCommandHandler {
                 subs.add("whitelist");
                 subs.add("unwhitelist");
             }
+            if (sender.hasPermission("gatekeep.command.logs")) {
+                subs.add("logs");
+                subs.add("history");
+            }
+            if (sender.hasPermission("gatekeep.command.cache")) subs.add("cache");
             if (sender.hasPermission("gatekeep.command.reload")) subs.add("reload");
             if (sender.hasPermission("gatekeep.command.info")) subs.add("info");
             subs.add("help");
@@ -137,7 +181,8 @@ public final class GatekeepCommandHandler {
             String sub = args[0].toLowerCase(Locale.ROOT);
             String partial = args[1].toLowerCase(Locale.ROOT);
             if (("check".equals(sub) && sender.hasPermission("gatekeep.command.check"))
-                    || ("whitelist".equals(sub) && sender.hasPermission("gatekeep.command.whitelist"))) {
+                    || ("whitelist".equals(sub) && sender.hasPermission("gatekeep.command.whitelist"))
+                    || ("history".equals(sub) && sender.hasPermission("gatekeep.command.logs"))) {
                 return Bukkit.getOnlinePlayers().stream()
                         .map(Player::getName)
                         .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(partial))
@@ -149,6 +194,11 @@ public final class GatekeepCommandHandler {
                         .filter(v -> v.toLowerCase(Locale.ROOT).startsWith(partial))
                         .toList();
             }
+            if ("cache".equals(sub) && sender.hasPermission("gatekeep.command.cache")) {
+                return List.of("status", "clear").stream()
+                        .filter(s -> s.startsWith(partial))
+                        .toList();
+            }
         }
         return List.of();
     }
@@ -158,9 +208,12 @@ public final class GatekeepCommandHandler {
         send(sender, p + "<aqua><bold>Gatekeep Commands</bold>");
         send(sender, " <dark_gray>• <white>/gatekeep check <player|ip> <dark_gray>- <gray>Inspect network classification");
         send(sender, " <dark_gray>• <white>/gatekeep stats <dark_gray>- <gray>View detection statistics");
+        send(sender, " <dark_gray>• <white>/gatekeep logs [limit] <dark_gray>- <gray>View recent connection logs");
+        send(sender, " <dark_gray>• <white>/gatekeep history <player> <dark_gray>- <gray>View check history for a player");
         send(sender, " <dark_gray>• <white>/gatekeep whitelist <player|ip|cidr|asn> [reason] <dark_gray>- <gray>Trust an entry");
         send(sender, " <dark_gray>• <white>/gatekeep unwhitelist <target> <dark_gray>- <gray>Remove a trusted entry");
-        send(sender, " <dark_gray>• <white>/gatekeep reload <dark_gray>- <gray>Reload configuration");
+        send(sender, " <dark_gray>• <white>/gatekeep cache <status|clear> <dark_gray>- <gray>Manage IP caches");
+        send(sender, " <dark_gray>• <white>/gatekeep reload <dark_gray>- <gray>Reload config.yml and secrets.yml");
         send(sender, " <dark_gray>• <white>/gatekeep info <dark_gray>- <gray>Display plugin & provider status");
     }
 
@@ -181,6 +234,10 @@ public final class GatekeepCommandHandler {
             }
         }
 
+        String discordState = cfg.discordConfig().enabled()
+                ? "<green>Enabled (" + cfg.discordConfig().mode().name() + ")"
+                : "<dark_gray>Disabled";
+
         send(sender, prefix() + "<aqua><bold>Gatekeep v" + plugin.platform().pluginVersion(plugin)
                 + "</bold> <dark_gray>(" + plugin.platform().platformType().displayName() + ")");
         send(sender, " <gray>Protection: " + (core.enabled() ? "<green>Enabled" : "<red>Disabled")
@@ -190,12 +247,14 @@ public final class GatekeepCommandHandler {
                 + flag("VPN", core.detectVpn()) + " "
                 + flag("Proxy", core.detectProxy()) + " "
                 + flag("Tor", core.detectTor()) + " "
-                + flag("Datacenter", core.detectDatacenter()));
+                + flag("Datacenter", core.detectDatacenter())
+                + " <dark_gray>| <gray>Geo: <white>" + core.geoMode().name());
         send(sender, " <gray>Providers: " + providerSummary);
         send(sender, " <gray>Tor Exit Feed: "
                 + (torExitListProvider.isEnabled()
                 ? "<green>" + torExitListProvider.loadedNodeCount() + " nodes"
-                : "<dark_gray>disabled"));
+                : "<dark_gray>disabled")
+                + " <dark_gray>| <gray>Discord: " + discordState);
         send(sender, " <gray>Storage: <white>SQLite <dark_gray>| <gray>Memory Cache: <white>"
                 + plugin.memoryCache().size() + " entries <dark_gray>(TTL " + core.cacheDurationMinutes() + "m)");
     }
@@ -214,13 +273,56 @@ public final class GatekeepCommandHandler {
                 s.cacheHits(), s.cacheMisses(), s.cacheHitRatePercent(), s.apiErrors()));
     }
 
+    public void executeLogs(CommandSender sender, int limit) {
+        int clamped = Math.max(1, Math.min(50, limit));
+        CompletableFuture.supplyAsync(() -> storage.getRecentLogs(clamped), plugin.asyncExecutor())
+                .whenComplete((logs, err) -> runSync(() -> {
+                    if (err != null) {
+                        send(sender, prefix() + "<red>Failed to read logs: " + err.getMessage());
+                        return;
+                    }
+                    sendLogList(sender, "Recent Check Logs (" + logs.size() + ")", logs);
+                }));
+    }
+
+    public void executeHistory(CommandSender sender, String playerName, int limit) {
+        CompletableFuture.supplyAsync(() -> storage.getLogsForPlayer(playerName, limit), plugin.asyncExecutor())
+                .whenComplete((logs, err) -> runSync(() -> {
+                    if (err != null) {
+                        send(sender, prefix() + "<red>Failed to query player history: " + err.getMessage());
+                        return;
+                    }
+                    sendLogList(sender, "History for " + playerName + " (" + logs.size() + ")", logs);
+                }));
+    }
+
+    public void executeCacheStatus(CommandSender sender) {
+        LoadedConfig cfg = plugin.currentConfig();
+        send(sender, prefix() + "<aqua><bold>Cache Status</bold>");
+        send(sender, " <gray>L1 Memory Entries: <white>" + plugin.memoryCache().size()
+                + " <dark_gray>/ <gray>" + cfg.coreConfig().cacheMaxEntries());
+        send(sender, " <gray>TTL: <white>" + cfg.coreConfig().cacheDurationMinutes()
+                + "m <dark_gray>| <gray>SQLite Persistence: <white>" + cfg.coreConfig().persistCacheToSqlite());
+    }
+
+    public void executeCacheClear(CommandSender sender) {
+        CompletableFuture.runAsync(engine::clearCaches, plugin.asyncExecutor())
+                .whenComplete((ignored, err) -> runSync(() -> {
+                    if (err != null) {
+                        send(sender, prefix() + "<red>Failed to clear caches: " + err.getMessage());
+                    } else {
+                        send(sender, prefix() + "<green>Cleared L1 memory cache and L2 SQLite IP cache.");
+                    }
+                }));
+    }
+
     public void executeReload(CommandSender sender) {
         CompletableFuture.runAsync(plugin::reloadGatekeep, plugin.asyncExecutor())
                 .whenComplete((ignored, err) -> runSync(() -> {
                     if (err != null) {
                         send(sender, prefix() + "<red>Reload failed: " + err.getMessage());
                     } else {
-                        send(sender, prefix() + "<green>Configuration, providers, and whitelists reloaded.");
+                        send(sender, prefix() + "<green>Configuration, secrets, providers, and whitelists reloaded.");
                     }
                 }));
     }
@@ -305,6 +407,21 @@ public final class GatekeepCommandHandler {
 
     public List<WhitelistEntry> persistentWhitelistEntries() {
         return whitelistManager.listPersistentEntries();
+    }
+
+    private void sendLogList(CommandSender sender, String title, List<BlockedConnectionLog> logs) {
+        if (logs.isEmpty()) {
+            send(sender, prefix() + "<gray>No matching connection logs found.");
+            return;
+        }
+        send(sender, prefix() + "<aqua><bold>" + title + "</bold>");
+        for (BlockedConnectionLog log : logs) {
+            String badge = log.allowed() ? "<green>ALLOW" : "<red>BLOCK";
+            String player = log.playerName() != null ? log.playerName() : "-";
+            send(sender, " <dark_gray>[" + TIME_FMT.format(log.createdAt()) + "] " + badge
+                    + " <white>" + player + " <dark_gray>(" + log.ipAddress() + ") "
+                    + "<gray>" + log.action().name() + " <dark_gray>- <gray>" + log.reason());
+        }
     }
 
     private void sendCheckReport(CommandSender sender, String label, String ip, CheckDecision decision) {
