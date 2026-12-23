@@ -137,8 +137,12 @@ public final class PaperConfigLoader {
         List<String> cfgRoles = cfg.getStringList("discord.allowed-role-ids");
         List<String> effectiveRoles = !secretRoles.isEmpty() ? secretRoles : cfgRoles;
 
+        boolean discordEnabled = (secrets != null && secrets.isSet("discord.enabled"))
+                ? secrets.getBoolean("discord.enabled")
+                : cfg.getBoolean("discord.enabled", false);
+
         DiscordAlertConfig discord = new DiscordAlertConfig(
-                cfg.getBoolean("discord.enabled", false),
+                discordEnabled,
                 parseEnum(cfg.getString("discord.mode"), DeliveryMode.class, DeliveryMode.BOT_TOKEN),
                 firstNonBlank(secretString(secrets, "discord.webhook-url"), cfg.getString("discord.webhook-url", "")),
                 firstNonBlank(secretString(secrets, "discord.bot-token"), cfg.getString("discord.bot-token", "")),

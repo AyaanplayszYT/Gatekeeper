@@ -63,6 +63,7 @@ public final class GatekeepPlugin extends JavaPlugin {
         long bootStartNanos = System.nanoTime();
 
         saveDefaultConfig();
+        mergeMissingConfigDefaults();
         saveDefaultSecretsFile();
         LoadedConfig initialConfig = PaperConfigLoader.load(getConfig(), loadSecretsConfig());
         currentConfig.set(initialConfig);
@@ -169,6 +170,7 @@ public final class GatekeepPlugin extends JavaPlugin {
 
     public synchronized void reloadGatekeep() {
         reloadConfig();
+        mergeMissingConfigDefaults();
         saveDefaultSecretsFile();
         LoadedConfig reloaded = PaperConfigLoader.load(getConfig(), loadSecretsConfig());
         currentConfig.set(reloaded);
@@ -217,6 +219,20 @@ public final class GatekeepPlugin extends JavaPlugin {
                 getLogger().info("Discord alerts ready (" + d.mode().name() + " -> " + target + ").");
             }
         });
+    }
+
+    private void mergeMissingConfigDefaults() {
+        var cfg = getConfig();
+        if (!cfg.contains("discord")
+                || !cfg.contains("geo")
+                || !cfg.contains("anti-bot")
+                || !cfg.contains("blocklist")
+                || !cfg.contains("detection.max-risk-score")) {
+            cfg.options().copyDefaults(true);
+            saveConfig();
+            reloadConfig();
+            getLogger().info("Updated config.yml with new Gatekeep configuration sections.");
+        }
     }
 
     private void saveDefaultSecretsFile() {
